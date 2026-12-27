@@ -59,6 +59,20 @@ class TerminalView @JvmOverloads constructor(
     var terminalType: String = "linux"
     /** Whether Backspace emits BS rather than DEL. */
     var legacyBackspace: Boolean = false
+    /**
+     * When true, requests a normal text input type so OEM keyboards do not switch to a secure
+     * password keyboard that blocks screenshots. Defaults to false to preserve the original
+     * password-style input type that suppresses IME suggestions on standard keyboards.
+     */
+    var disableSecureKeyboard: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (isAttachedToWindow) {
+                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.restartInput(this)
+            }
+        }
 
 
     /** User-configured cursor shape when remote style locking is disabled. */
@@ -1154,7 +1168,12 @@ class TerminalView @JvmOverloads constructor(
 
     /** Creates an input connection configured for raw terminal text without suggestions. */
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
-        outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        val variation = if (disableSecureKeyboard) {
+            InputType.TYPE_TEXT_VARIATION_NORMAL
+        } else {
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        }
+        outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or variation
         outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_ENTER_ACTION
         return TerminalInputConnection()
     }

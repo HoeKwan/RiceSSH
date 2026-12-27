@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Terminal
@@ -190,6 +191,10 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     fun setDarkTheme(v: Int) = update { container.prefs.setDarkTheme(v) }
     /** Persists whether update checks include pre-release GitHub builds. */
     fun setUpdatePreview(enabled: Boolean) = update { container.prefs.setUpdatePreview(enabled) }
+    /** Persists whether screenshots and screen recording are blocked. */
+    fun setBlockScreenshots(enabled: Boolean) = update { container.prefs.setBlockScreenshots(enabled) }
+    /** Persists whether terminal input avoids the password input type that triggers secure keyboards. */
+    fun setDisableSecureKeyboard(enabled: Boolean) = update { container.prefs.setDisableSecureKeyboard(enabled) }
 
     /**
      * Queries GitHub Releases for a newer build and either shows the update dialog or a toast.
@@ -440,6 +445,20 @@ fun SettingsScreen(
                 SwitchRow(stringResource(R.string.settings_agent_forwarding), s.agentForwarding, stringResource(R.string.settings_agent_forwarding_desc)) { vm.setAgentForwarding(it) }
                 RowDivider()
                 ValueRow(stringResource(R.string.settings_mosh_command), s.moshServerCommand) { moshInput = s.moshServerCommand }
+            }
+
+            SettingsSection(stringResource(R.string.settings_section_privacy), Icons.Default.PrivacyTip) {
+                SwitchRow(
+                    stringResource(R.string.settings_block_screenshots),
+                    s.blockScreenshots,
+                    stringResource(R.string.settings_block_screenshots_desc),
+                ) { vm.setBlockScreenshots(it) }
+                RowDivider()
+                SwitchRow(
+                    stringResource(R.string.settings_disable_secure_keyboard),
+                    s.disableSecureKeyboard,
+                    stringResource(R.string.settings_disable_secure_keyboard_desc),
+                ) { vm.setDisableSecureKeyboard(it) }
             }
 
             SettingsSection(stringResource(R.string.settings_section_security), Icons.Default.Lock) {

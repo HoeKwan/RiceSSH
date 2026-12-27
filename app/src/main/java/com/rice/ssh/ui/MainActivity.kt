@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -97,6 +98,14 @@ class MainActivity : FragmentActivity() {
 
         setContent {
             val settings by container.prefs.settings.collectAsState(initial = null)
+            val blockScreenshots = settings?.blockScreenshots ?: false
+            LaunchedEffect(blockScreenshots) {
+                if (blockScreenshots) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
             LaunchedEffect(settings?.pinEnabled) {
                 val s = settings ?: return@LaunchedEffect
                 if (!lockInitialized) {

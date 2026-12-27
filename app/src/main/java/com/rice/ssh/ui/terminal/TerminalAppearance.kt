@@ -430,6 +430,7 @@ fun DemoTerminalView(settings: AppSettings?, modifier: Modifier = Modifier) {
 /** Applies resolved appearance settings to the demo terminal view. */
 private fun applyDemoAppearance(tv: TerminalView, settings: AppSettings?, appDark: Boolean) {
     tv.terminalType = settings?.emulatorType ?: "linux"
+    tv.disableSecureKeyboard = settings?.disableSecureKeyboard ?: false
     tv.demoMode = true
     val density = tv.resources.displayMetrics.density
     tv.applySettings(

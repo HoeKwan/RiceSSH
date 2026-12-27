@@ -215,6 +215,11 @@
     <string name="settings_section_terminal">Terminal</string>
     <string name="settings_section_keybar">Key bar</string>
     <string name="settings_section_content">Content</string>
+    <string name="settings_section_privacy">Privacy</string>
+    <string name="settings_block_screenshots">Block screenshots</string>
+    <string name="settings_block_screenshots_desc">Prevent screenshots and screen recording</string>
+    <string name="settings_disable_secure_keyboard">Disable secure keyboard</string>
+    <string name="settings_disable_secure_keyboard_desc">Use the standard keyboard instead of the secure keyboard on devices that show it</string>
     <string name="settings_section_security">Security</string>
     <string name="settings_section_sync">Cloud sync</string>
     <string name="settings_section_about">About</string>

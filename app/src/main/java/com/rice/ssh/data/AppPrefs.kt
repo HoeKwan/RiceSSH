@@ -47,6 +47,8 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
  * @property terminalAutocomplete Whether terminal input autocomplete is enabled.
  * @property moshServerCommand Command used to start `mosh-server` on a remote host.
  * @property agentForwarding Whether SSH agent forwarding is requested for new sessions.
+ * @property blockScreenshots Whether the app window blocks screenshots and screen recording.
+ * @property disableSecureKeyboard Whether terminal input avoids the password input type that triggers secure keyboards.
  * @property pinEnabled Whether the application lock credential is configured.
  * @property pinSalt Base64 salt used to hash the PIN or pattern.
  * @property pinHash Base64 PBKDF2 hash of the lock credential.
@@ -91,6 +93,9 @@ data class AppSettings(
 
     val moshServerCommand: String = "mosh-server new -s -l LANG=en_US.UTF-8",
     val agentForwarding: Boolean = false,
+
+    val blockScreenshots: Boolean = false,
+    val disableSecureKeyboard: Boolean = false,
 
     val pinEnabled: Boolean = false,
     val pinSalt: String = "",
@@ -159,6 +164,8 @@ class AppPrefs(private val context: Context) {
         val terminalAutocomplete = booleanPreferencesKey("terminal:autocomplete")
         val moshServerCommand = stringPreferencesKey("mosh:mosh-server")
         val agentForwarding = booleanPreferencesKey("ssh:agent")
+        val blockScreenshots = booleanPreferencesKey("privacy:block_screenshots")
+        val disableSecureKeyboard = booleanPreferencesKey("terminal:disable_secure_keyboard")
         val pinEnabled = booleanPreferencesKey("pinlock:enabled")
         val pinSalt = stringPreferencesKey("pinlock:salt")
         val pinHash = stringPreferencesKey("pinlock:hash")
@@ -208,6 +215,8 @@ class AppPrefs(private val context: Context) {
         terminalAutocomplete = this[Keys.terminalAutocomplete] ?: false,
         moshServerCommand = this[Keys.moshServerCommand] ?: "mosh-server new -s -l LANG=en_US.UTF-8",
         agentForwarding = this[Keys.agentForwarding] ?: false,
+        blockScreenshots = this[Keys.blockScreenshots] ?: false,
+        disableSecureKeyboard = this[Keys.disableSecureKeyboard] ?: false,
         pinEnabled = this[Keys.pinEnabled] ?: false,
         pinSalt = this[Keys.pinSalt] ?: "",
         pinHash = this[Keys.pinHash] ?: "",
@@ -280,6 +289,10 @@ class AppPrefs(private val context: Context) {
     suspend fun setMoshServerCommand(value: String) = edit { it[Keys.moshServerCommand] = value }
     /** Persists whether SSH agent forwarding is enabled. */
     suspend fun setAgentForwarding(value: Boolean) = edit { it[Keys.agentForwarding] = value }
+    /** Persists whether screenshots and screen recording are blocked for the app window. */
+    suspend fun setBlockScreenshots(enabled: Boolean) = edit(settingModified = false) { it[Keys.blockScreenshots] = enabled }
+    /** Persists whether terminal input avoids the password input type that triggers secure keyboards. */
+    suspend fun setDisableSecureKeyboard(enabled: Boolean) = edit(settingModified = false) { it[Keys.disableSecureKeyboard] = enabled }
 
     /**
      * Stores a new lock credential atomically and enables the lock.

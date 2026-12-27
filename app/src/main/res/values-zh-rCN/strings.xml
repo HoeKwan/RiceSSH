@@ -215,6 +215,11 @@
     <string name="settings_section_terminal">终端</string>
     <string name="settings_section_keybar">按键栏</string>
     <string name="settings_section_content">内容</string>
+    <string name="settings_section_privacy">隐私</string>
+    <string name="settings_block_screenshots">阻止截图</string>
+    <string name="settings_block_screenshots_desc">阻止截图和屏幕录制</string>
+    <string name="settings_disable_secure_keyboard">禁用安全键盘</string>
+    <string name="settings_disable_secure_keyboard_desc">部分设备的终端会弹出安全键盘，开启后改用普通输入法</string>
     <string name="settings_section_security">安全</string>
     <string name="settings_section_sync">云同步</string>
     <string name="settings_section_about">关于</string>

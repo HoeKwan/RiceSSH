@@ -757,6 +757,7 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
                         factory = { ctx ->
                             TerminalView(ctx).also { tv ->
                                 tv.emulator = emu
+                                tv.disableSecureKeyboard = settings?.disableSecureKeyboard ?: false
                                 terminalView = tv
                                 tv.onLatchChanged = { latchTick++ }
                                 tv.onInput = { bytes -> s.transport.write(bytes) }
@@ -787,6 +788,7 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
 
                             tv.onSingleTap = { if (imeVisible) keyBarVisible = !keyBarVisible }
                             val cfg = settings
+                            tv.disableSecureKeyboard = cfg?.disableSecureKeyboard ?: false
                             tv.pinchZoomEnabled = cfg?.pinchZoomFontSize ?: false
                             tv.onPinchZoom = { factor ->
                                 if (cfg?.pinchZoomFontSize == true) {
