@@ -117,6 +117,7 @@ class SessionManager(private val container: AppContainer) {
             initialCols = cols,
             initialRows = rows,
             snippet = snippetText,
+            runtimeCredentials = overrideCredentials,
         )
 
 
@@ -231,6 +232,7 @@ class SessionManager(private val container: AppContainer) {
     /** Disconnects a session, stops its active forwards, and records the disconnected state. */
     fun disconnect(sessionKey: String) {
         val session = find(sessionKey) ?: return
+        session.userDisconnected = true
         try {
             session.transport.disconnect()
         } catch (_: Throwable) {

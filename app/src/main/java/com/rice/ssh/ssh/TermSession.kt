@@ -38,6 +38,7 @@ class TermSession(
     val initialRows: Int = 24,
     val maxScrollback: Int = 4000,
     val snippet: String? = null,
+    val runtimeCredentials: IdentityCredentials? = null,
 ) {
     private val _emulator = MutableStateFlow(TerminalEmulator(initialCols, initialRows, maxScrollback))
     /** Observable terminal emulator, replaced when a transport supplies its own screen state. */
@@ -68,6 +69,9 @@ class TermSession(
 
     /** Indicates the session is running without a visible terminal screen. */
     @Volatile var backgrounded: Boolean = false
+
+    /** True when the user explicitly disconnected or terminated this session. */
+    @Volatile var userDisconnected: Boolean = false
 
     /** Port forwards started for this session, keyed by forward ID. */
     val activeForwards = java.util.concurrent.ConcurrentHashMap<String, ActiveForward>()

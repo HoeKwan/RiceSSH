@@ -68,6 +68,8 @@
     <string name="home_status_disconnected">Disconnected</string>
     <string name="home_status_failed">Connection failed: %1$s</string>
     <string name="home_disconnect">Disconnect</string>
+    <string name="home_disconnect_confirm_title">Terminate session</string>
+    <string name="home_disconnect_confirm">Terminate “%1$s”?</string>
     <string name="conn_new">New connection</string>
     <string name="conn_edit">Edit connection</string>
     <string name="conn_delete">Delete connection</string>
@@ -219,7 +221,7 @@
     <string name="settings_block_screenshots">Block screenshots</string>
     <string name="settings_block_screenshots_desc">Prevent screenshots and screen recording</string>
     <string name="settings_disable_secure_keyboard">Disable secure keyboard</string>
-    <string name="settings_disable_secure_keyboard_desc">Use the standard keyboard instead of the secure keyboard on devices that show it</string>
+    <string name="settings_disable_secure_keyboard_desc">Use the standard keyboard when enabled</string>
     <string name="settings_section_security">Security</string>
     <string name="settings_section_sync">Cloud sync</string>
     <string name="settings_section_about">About</string>

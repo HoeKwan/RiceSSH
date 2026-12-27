@@ -21,9 +21,10 @@ import kotlinx.coroutines.launch
 /**
  * State holder for the home screen host and session lists.
  *
- * Exposes saved connections, groups, memberships, and only running sessions (connecting through
- * connected). Also parses `user@host:port` quick-connect input and forwards duplicate/delete
- * and group-creation actions to repositories and the session manager.
+ * Exposes saved connections, groups, memberships, running sessions, and failed or unexpectedly
+ * disconnected background sessions awaiting reconnect, while hiding sessions manually
+ * terminated by the user. Also parses `user@host:port` quick-connect input and forwards
+ * duplicate/delete and group-creation actions to repositories and the session manager.
  */
 class HomeViewModel(private val container: AppContainer) : ViewModel() {
     /** All saved connection profiles. */
@@ -38,16 +39,22 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
 
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    /** Live sessions filtered to connecting, authenticating, or connected states. */
+    /** Running sessions plus failed/unexpectedly disconnected sessions, excluding manual disconnects. */
     val sessions: StateFlow<List<TermSession>> = container.sessionManager.sessions
         .flatMapLatest { list ->
             if (list.isEmpty()) {
                 flowOf(emptyList())
             } else {
                 combine(list.map { it.state }) { states ->
-                    list.filterIndexed { index, _ ->
-                        val st = states[index].first
-                        st == SessionState.CONNECTING || st == SessionState.AUTHENTICATING || st == SessionState.CONNECTED
+                    list.filterIndexed { index, session ->
+                        when (states[index].first) {
+                            SessionState.CONNECTING,
+                            SessionState.AUTHENTICATING,
+                            SessionState.CONNECTED,
+                            SessionState.FAILED,
+                            -> true
+                            SessionState.DISCONNECTED -> !session.userDisconnected
+                        }
                     }
                 }
             }

@@ -157,6 +157,7 @@ import com.rice.ssh.ui.common.RiceTopBar
 import com.rice.ssh.ui.common.containerViewModel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -251,6 +252,16 @@ class TerminalViewModel(private val container: AppContainer, private val arg: St
                     attach(s)
                 }
             }
+            arg.startsWith("reconnect:") -> {
+                val s = container.sessionManager.find(arg.removePrefix("reconnect:"))
+                if (s == null) {
+                    failure = appContext.getString(R.string.term_session_missing)
+                    state = SessionState.DISCONNECTED
+                } else {
+                    attach(s)
+                    if (!s.isRunning) reconnect()
+                }
+            }
             arg.startsWith("connection:") -> viewModelScope.launch {
                 val conn = container.connectionRepo.get(arg.removePrefix("connection:"))
                 if (conn == null) {
@@ -304,6 +315,7 @@ class TerminalViewModel(private val container: AppContainer, private val arg: St
     /** Binds this view model to a live session and observes its state and title. */
     private fun attach(s: TermSession) {
         session = s
+        lastCredentials = s.runtimeCredentials
         updateTarget(s.connection)
         viewModelScope.launch {
             s.state.collect { (st, msg) ->
@@ -556,6 +568,12 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
     val s = vm.session
 
     var terminalView by remember { mutableStateOf<TerminalView?>(null) }
+    LaunchedEffect(vm.state, s?.sessionKey, terminalView) {
+        if (vm.state == SessionState.CONNECTED && s != null && terminalView != null) {
+            delay(150)
+            terminalView?.showSoftKeyboard()
+        }
+    }
     var latchTick by remember { mutableIntStateOf(0) }
     var menuOpen by remember { mutableStateOf(false) }
     var snippetsOpen by remember { mutableStateOf(false) }

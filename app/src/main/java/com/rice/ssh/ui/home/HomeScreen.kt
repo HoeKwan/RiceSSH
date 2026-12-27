@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -101,11 +102,11 @@ private sealed interface HomeDeleteTarget {
 }
 
 /**
- * Primary dashboard listing running sessions, quick connection, saved hosts, and groups.
+ * Primary dashboard listing terminal sessions, quick connection, saved hosts, and groups.
  *
  * Provides a quick-connect field for `user@host:port`, grouped and ungrouped host cards with
- * per-item actions (connect, edit, duplicate, group, port forwards, delete), active session
- * rows with disconnect/remove actions, folder creation and rename, and navigation to
+ * per-item actions (connect, edit, duplicate, group, port forwards, delete), session rows
+ * with disconnect/reconnect/remove actions, folder creation and rename, and navigation to
  * identities, keys, known hosts, scripts, and settings.
  */
 @Composable
@@ -122,6 +123,7 @@ fun HomeScreen(
     onOpenTerminal: (connectionId: String) -> Unit,
     onQuickConnect: (ParsedConnectionUri) -> Unit,
     onOpenSession: (sessionKey: String) -> Unit,
+    onReconnectSession: (sessionKey: String) -> Unit,
 ) {
     val vm = containerViewModel { HomeViewModel(it) }
     val connections by vm.connections.collectAsState()
@@ -136,6 +138,7 @@ fun HomeScreen(
     var overflowOpen by remember { mutableStateOf(false) }
     var collapsedGroups by remember { mutableStateOf(setOf<String>()) }
     var deleteTarget by remember { mutableStateOf<HomeDeleteTarget?>(null) }
+    var terminateTarget by remember { mutableStateOf<TermSession?>(null) }
     var newGroupDialog by remember { mutableStateOf(false) }
 
     fun submitQuick() {
@@ -315,7 +318,8 @@ fun HomeScreen(
                                 SessionRow(
                                     session = session,
                                     onOpen = { onOpenSession(session.sessionKey) },
-                                    onDisconnect = { vm.disconnect(session.sessionKey) },
+                                    onReconnect = { onReconnectSession(session.sessionKey) },
+                                    onDisconnect = { terminateTarget = session },
                                     onRemove = { vm.removeFinished(session.sessionKey) },
                                 )
                             }
@@ -431,6 +435,20 @@ fun HomeScreen(
                 onDismiss = { deleteTarget = null },
             )
         }
+    }
+
+    terminateTarget?.let { target ->
+        ConfirmDialog(
+            title = stringResource(R.string.home_disconnect_confirm_title),
+            message = stringResource(R.string.home_disconnect_confirm, target.connection.displayName),
+            confirmText = stringResource(R.string.home_disconnect),
+            destructive = true,
+            onConfirm = {
+                vm.disconnect(target.sessionKey)
+                terminateTarget = null
+            },
+            onDismiss = { terminateTarget = null },
+        )
     }
 
     if (newGroupDialog) {
@@ -646,8 +664,14 @@ fun colorFor(type: ConnectionType): Color = when (type) {
 }
 
 @Composable
-/** Row showing a live session with title, endpoint, state indicator, and open/disconnect actions. */
-private fun SessionRow(session: TermSession, onOpen: () -> Unit, onDisconnect: () -> Unit, onRemove: () -> Unit) {
+/** Row showing a session with title, endpoint, state indicator, and open/reconnect/disconnect/remove actions. */
+private fun SessionRow(
+    session: TermSession,
+    onOpen: () -> Unit,
+    onReconnect: () -> Unit,
+    onDisconnect: () -> Unit,
+    onRemove: () -> Unit,
+) {
     val state by session.state.collectAsState()
     val title by session.title.collectAsState()
     Row(
@@ -682,6 +706,13 @@ private fun SessionRow(session: TermSession, onOpen: () -> Unit, onDisconnect: (
                 Icon(Icons.Default.StopCircle, contentDescription = stringResource(R.string.home_disconnect), tint = MaterialTheme.colorScheme.error)
             }
         } else {
+            IconButton(onClick = onReconnect) {
+                Icon(
+                    Icons.Default.Refresh,
+                    contentDescription = stringResource(R.string.term_reconnect),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
             IconButton(onClick = onRemove) {
                 Icon(Icons.Default.Close, contentDescription = stringResource(R.string.common_close), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }

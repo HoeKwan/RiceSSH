@@ -304,6 +304,7 @@ private fun RiceNavHost(
                 onOpenTerminal = { id -> go("terminal/${Uri.encode("connection:$id")}") },
                 onQuickConnect = { parsed -> go("terminal/${Uri.encode("quick:" + parsedToUriString(parsed))}") },
                 onOpenSession = { key -> go("terminal/${Uri.encode("session:$key")}") },
+                onReconnectSession = { key -> go("terminal/${Uri.encode("reconnect:$key")}") },
             )
         }
         composable("identities") {
