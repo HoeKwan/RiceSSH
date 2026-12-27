@@ -1,0 +1,27 @@
+# Gradle / Kotlin
+.gradle/
+.kotlin/
+build/
+*/build/
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local configuration and signing secrets
+local.properties
+*.jks
+*.keystore
+
+# Build outputs
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# IDE / OS
+.DS_Store
+Thumbs.db
+*.hprof

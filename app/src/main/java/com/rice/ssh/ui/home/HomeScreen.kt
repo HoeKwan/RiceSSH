@@ -1,0 +1,690 @@
+package com.rice.ssh.ui.home
+
+import androidx.compose.ui.res.stringResource
+import com.rice.ssh.R
+import com.rice.ssh.ui.common.connectionSubtitle
+import com.rice.ssh.ui.common.connectionTypeLabel
+
+import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.StopCircle
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.TextSnippet
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.rice.ssh.data.Connection
+import com.rice.ssh.data.ConnectionGroup
+import com.rice.ssh.data.ConnectionType
+import com.rice.ssh.ssh.ParsedConnectionUri
+import com.rice.ssh.ssh.SessionState
+import com.rice.ssh.ssh.TermSession
+import com.rice.ssh.ui.common.ConfirmDialog
+import com.rice.ssh.ui.common.RiceCard
+import com.rice.ssh.ui.common.RiceDialog
+import com.rice.ssh.ui.common.RiceTopBar
+import com.rice.ssh.ui.common.TextInput
+import com.rice.ssh.ui.common.TonalIcon
+import com.rice.ssh.ui.common.containerViewModel
+
+/** Identifies the entity awaiting deletion confirmation on the home screen. */
+private sealed interface HomeDeleteTarget {
+    data class Conn(val item: Connection) : HomeDeleteTarget
+    data class Group(val item: ConnectionGroup) : HomeDeleteTarget
+}
+
+/**
+ * Primary dashboard listing running sessions, quick connection, saved hosts, and groups.
+ *
+ * Provides a quick-connect field for `user@host:port`, grouped and ungrouped host cards with
+ * per-item actions (connect, edit, duplicate, group, port forwards, delete), active session
+ * rows with disconnect/remove actions, folder creation and rename, and navigation to
+ * identities, keys, known hosts, scripts, and settings.
+ */
+@Composable
+fun HomeScreen(
+    onOpenSettings: () -> Unit,
+    onOpenIdentities: () -> Unit,
+    onOpenSshKeys: () -> Unit,
+    onOpenKnownHosts: () -> Unit,
+    onOpenSnippets: () -> Unit,
+    onNewConnection: () -> Unit,
+    onEditConnection: (String) -> Unit,
+    onEditGroup: (String) -> Unit,
+    onOpenPortForwards: (String) -> Unit,
+    onOpenTerminal: (connectionId: String) -> Unit,
+    onQuickConnect: (ParsedConnectionUri) -> Unit,
+    onOpenSession: (sessionKey: String) -> Unit,
+) {
+    val vm = containerViewModel { HomeViewModel(it) }
+    val connections by vm.connections.collectAsState()
+    val groups by vm.groups.collectAsState()
+    val memberships by vm.memberships.collectAsState()
+    val sessions by vm.sessions.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    var quickText by remember { mutableStateOf("") }
+    var quickError by remember { mutableStateOf<String?>(null) }
+    var quickExpanded by remember { mutableStateOf(true) }
+    var overflowOpen by remember { mutableStateOf(false) }
+    var collapsedGroups by remember { mutableStateOf(setOf<String>()) }
+    var deleteTarget by remember { mutableStateOf<HomeDeleteTarget?>(null) }
+    var newGroupDialog by remember { mutableStateOf(false) }
+
+    fun submitQuick() {
+        if (quickText.isBlank()) return
+        val parsed = vm.parseQuickInput(quickText.trim())
+        if (parsed == null) quickError = context.getString(R.string.home_quick_placeholder) else onQuickConnect(parsed)
+    }
+
+    val byGroup = remember(memberships) { memberships.groupBy({ it.second }, { it.first }) }
+    val groupedIds = remember(memberships) { memberships.map { it.first }.toSet() }
+    val ungrouped = connections.filter { it.id !in groupedIds }
+    val hasHosts = connections.isNotEmpty() || groups.isNotEmpty()
+
+    Scaffold(
+        topBar = {
+            RiceTopBar(
+                title = "RiceSSH",
+                actions = {
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.home_settings))
+                    }
+                    Box {
+                        IconButton(onClick = { overflowOpen = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.common_more))
+                        }
+                        DropdownMenu(expanded = overflowOpen, onDismissRequest = { overflowOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.home_new_group)) },
+                                leadingIcon = { Icon(Icons.Default.CreateNewFolder, null) },
+                                onClick = { overflowOpen = false; newGroupDialog = true },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.home_scripts)) },
+                                leadingIcon = { Icon(Icons.Default.TextSnippet, null) },
+                                onClick = { overflowOpen = false; onOpenSnippets() },
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.home_identities)) },
+                                leadingIcon = { Icon(Icons.Default.Key, null) },
+                                onClick = { overflowOpen = false; onOpenIdentities() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.home_keys)) },
+                                leadingIcon = { Icon(Icons.Default.Key, null) },
+                                onClick = { overflowOpen = false; onOpenSshKeys() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.home_known_hosts)) },
+                                leadingIcon = { Icon(Icons.Default.VerifiedUser, null) },
+                                onClick = { overflowOpen = false; onOpenKnownHosts() },
+                            )
+                        }
+                    }
+                },
+            )
+        },
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = onNewConnection,
+                shape = MaterialTheme.shapes.large,
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+            ) {
+                Icon(Icons.Default.Add, contentDescription = stringResource(R.string.home_new_host))
+            }
+        },
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding).imePadding(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+
+            item(key = "quick") {
+                RiceCard {
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .clickable { quickExpanded = !quickExpanded }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TonalIcon(
+                                Icons.Default.Bolt,
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.primary,
+                                size = 40,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                stringResource(R.string.home_quick_connect),
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(
+                                Icons.Default.KeyboardArrowDown,
+                                contentDescription = stringResource(if (quickExpanded) R.string.common_collapse else R.string.common_expand),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.rotate(if (quickExpanded) 180f else 0f),
+                            )
+                        }
+                        AnimatedVisibility(visible = quickExpanded) {
+                            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+                                OutlinedTextField(
+                                    value = quickText,
+                                    onValueChange = { quickText = it; quickError = null },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    placeholder = { Text("user@host:port") },
+                                    isError = quickError != null,
+                                    shape = MaterialTheme.shapes.medium,
+                                    textStyle = MaterialTheme.typography.bodyLarge,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                                    keyboardActions = KeyboardActions(onGo = { submitQuick() }),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    ),
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    stringResource(R.string.home_quick_example),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(start = 4.dp),
+                                )
+                                if (quickError != null) {
+                                    Text(
+                                        quickError!!,
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.padding(top = 6.dp, start = 4.dp),
+                                    )
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                Button(
+                                    onClick = { submitQuick() },
+                                    enabled = quickText.isNotBlank(),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                                    shape = MaterialTheme.shapes.large,
+                                ) {
+                                    Icon(Icons.Default.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(stringResource(R.string.common_connect))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+
+            if (sessions.isNotEmpty()) {
+                item(key = "sessions-header") {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, top = 4.dp)) {
+                        Icon(Icons.Default.Computer, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Text(
+                            stringResource(R.string.home_sessions),
+                            modifier = Modifier.padding(start = 8.dp),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                item(key = "sessions-card") {
+                    RiceCard {
+                        Column(Modifier.padding(vertical = 4.dp)) {
+                            sessions.forEachIndexed { index, session ->
+                                if (index > 0) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                        thickness = 0.5.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                    )
+                                }
+                                SessionRow(
+                                    session = session,
+                                    onOpen = { onOpenSession(session.sessionKey) },
+                                    onDisconnect = { vm.disconnect(session.sessionKey) },
+                                    onRemove = { vm.removeFinished(session.sessionKey) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+
+            item(key = "hosts-header") {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, top = 4.dp)) {
+                    Icon(Icons.Default.Dns, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    Text(
+                        stringResource(R.string.home_hosts),
+                        modifier = Modifier.padding(start = 8.dp),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            if (!hasHosts) {
+                item(key = "empty") { EmptyHosts() }
+            } else {
+                groups.forEach { group ->
+                    val items = connections.filter { it.id in byGroup[group.id].orEmpty() }
+                    val collapsed = group.id in collapsedGroups
+                    item(key = "group-${group.id}") {
+                        GroupHeader(
+                            name = group.name,
+                            count = items.size,
+                            collapsed = collapsed,
+                            onToggle = {
+                                collapsedGroups = if (group.id in collapsedGroups) collapsedGroups - group.id else collapsedGroups + group.id
+                            },
+                            onEdit = { onEditGroup(group.id) },
+                            onDelete = { deleteTarget = HomeDeleteTarget.Group(group) },
+                        )
+                    }
+                    if (!collapsed && items.isNotEmpty()) {
+                        item(key = "group-hosts-${group.id}") {
+                            HostGroupCard(
+                                connections = items,
+                                onConnect = { onOpenTerminal(it.id) },
+                                onEdit = { onEditConnection(it.id) },
+                                onForwards = { onOpenPortForwards(it.id) },
+                                onDuplicate = { vm.duplicateConnection(it.id) },
+                                onDelete = { deleteTarget = HomeDeleteTarget.Conn(it) },
+                            )
+                        }
+                    }
+                }
+
+                if (ungrouped.isNotEmpty()) {
+                    if (groups.isNotEmpty()) {
+                        val collapsed = "ungrouped" in collapsedGroups
+                        item(key = "ungrouped-header") {
+                            GroupHeader(
+                                name = stringResource(R.string.home_ungrouped),
+                                count = ungrouped.size,
+                                collapsed = collapsed,
+                                onToggle = {
+                                    collapsedGroups = if (collapsed) collapsedGroups - "ungrouped" else collapsedGroups + "ungrouped"
+                                },
+                                onEdit = null,
+                                onDelete = null,
+                            )
+                        }
+                        if (!collapsed) {
+                            item(key = "ungrouped-hosts") {
+                                HostGroupCard(
+                                    connections = ungrouped,
+                                    onConnect = { onOpenTerminal(it.id) },
+                                    onEdit = { onEditConnection(it.id) },
+                                    onForwards = { onOpenPortForwards(it.id) },
+                                    onDuplicate = { vm.duplicateConnection(it.id) },
+                                    onDelete = { deleteTarget = HomeDeleteTarget.Conn(it) },
+                                )
+                            }
+                        }
+                    } else {
+                        item(key = "all-hosts") {
+                            HostGroupCard(
+                                connections = ungrouped,
+                                onConnect = { onOpenTerminal(it.id) },
+                                onEdit = { onEditConnection(it.id) },
+                                onForwards = { onOpenPortForwards(it.id) },
+                                onDuplicate = { vm.duplicateConnection(it.id) },
+                                onDelete = { deleteTarget = HomeDeleteTarget.Conn(it) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    deleteTarget?.let { target ->
+        when (target) {
+            is HomeDeleteTarget.Conn -> ConfirmDialog(
+                title = stringResource(R.string.home_delete_host),
+                message = stringResource(R.string.home_delete_host_confirm, target.item.displayName),
+                confirmText = stringResource(R.string.common_delete),
+                destructive = true,
+                onConfirm = { vm.deleteConnection(target.item.id); deleteTarget = null },
+                onDismiss = { deleteTarget = null },
+            )
+            is HomeDeleteTarget.Group -> ConfirmDialog(
+                title = stringResource(R.string.home_delete_group),
+                message = stringResource(R.string.home_delete_group_confirm, target.item.name),
+                confirmText = stringResource(R.string.common_delete),
+                destructive = true,
+                onConfirm = { vm.deleteGroup(target.item.id); deleteTarget = null },
+                onDismiss = { deleteTarget = null },
+            )
+        }
+    }
+
+    if (newGroupDialog) {
+        var name by remember { mutableStateOf("") }
+        RiceDialog(
+            icon = Icons.Default.Folder,
+            title = stringResource(R.string.home_new_group),
+            onDismissRequest = { newGroupDialog = false },
+            confirmButton = {
+                TextButton(
+                    enabled = name.isNotBlank(),
+                    onClick = { vm.createGroup(name); newGroupDialog = false },
+                ) { Text(stringResource(R.string.common_create)) }
+            },
+            dismissButton = { TextButton(onClick = { newGroupDialog = false }) { Text(stringResource(R.string.common_cancel)) } },
+        ) {
+            TextInput(stringResource(R.string.home_group_name), name, { name = it }, hint = stringResource(R.string.home_group_name_hint))
+        }
+    }
+}
+
+@Composable
+/** Placeholder shown when no saved connections exist. */
+private fun EmptyHosts() {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 36.dp, bottom = 16.dp, start = 16.dp, end = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        TonalIcon(
+            Icons.Default.Computer,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.primary,
+            size = 84,
+        )
+        Spacer(Modifier.height(20.dp))
+        Text(stringResource(R.string.home_empty_host), style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            stringResource(R.string.home_empty_host_desc),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+/** Header row for a collapsible group with name, count, and group actions menu. */
+private fun GroupHeader(
+    name: String,
+    count: Int,
+    collapsed: Boolean,
+    onToggle: () -> Unit,
+    onEdit: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
+) {
+    var menu by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(start = 4.dp, end = 0.dp, top = 4.dp, bottom = 0.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TonalIcon(
+            if (collapsed) Icons.Default.Folder else Icons.Default.FolderOpen,
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            size = 32,
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            name,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Text(
+                "$count",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+        if (onEdit != null || onDelete != null) {
+            Box {
+                IconButton(onClick = { menu = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.home_group_menu), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (onEdit != null) {
+                        DropdownMenuItem(text = { Text(stringResource(R.string.home_edit_group)) }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menu = false; onEdit() })
+                    }
+                    if (onDelete != null) {
+                        DropdownMenuItem(text = { Text(stringResource(R.string.home_delete_group)) }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { menu = false; onDelete() })
+                    }
+                }
+            }
+        } else {
+            Spacer(Modifier.width(8.dp))
+        }
+        Icon(
+            Icons.Default.KeyboardArrowDown,
+            contentDescription = stringResource(if (collapsed) R.string.common_expand else R.string.common_collapse),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(end = 8.dp).rotate(if (collapsed) -90f else 0f),
+        )
+    }
+}
+
+@Composable
+/** Card container grouping the host rows and actions for a single group or ungrouped section. */
+private fun HostGroupCard(
+    connections: List<Connection>,
+    onConnect: (Connection) -> Unit,
+    onEdit: (Connection) -> Unit,
+    onForwards: (Connection) -> Unit,
+    onDuplicate: (Connection) -> Unit,
+    onDelete: (Connection) -> Unit,
+) {
+    RiceCard {
+        Column {
+            connections.forEachIndexed { index, conn ->
+                if (index > 0) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 68.dp, end = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    )
+                }
+                ConnectionRow(
+                    conn = conn,
+                    onClick = { onConnect(conn) },
+                    onEdit = { onEdit(conn) },
+                    onForwards = { onForwards(conn) },
+                    onDuplicate = { onDuplicate(conn) },
+                    onDelete = { onDelete(conn) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+/** Row displaying one saved connection with protocol icon, title, subtitle, and overflow menu. */
+private fun ConnectionRow(
+    conn: Connection,
+    onClick: () -> Unit,
+    onEdit: () -> Unit,
+    onForwards: () -> Unit,
+    onDuplicate: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var menu by remember(conn.id) { mutableStateOf(false) }
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.size(42.dp).clip(CircleShape).background(colorFor(conn.type)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                conn.displayName.take(1).uppercase(),
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                conn.displayName,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            val detail = when (conn.type) {
+                ConnectionType.LOCAL -> stringResource(R.string.type_local_device)
+                ConnectionType.SSH -> "${conn.address}:${conn.port}"
+                else -> "${conn.address}:${conn.port} · ${connectionTypeLabel(conn.type)}"
+            }
+            Text(
+                detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box {
+            IconButton(onClick = { menu = true }) {
+                Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.home_host_menu), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.common_edit)) }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menu = false; onEdit() })
+                if (conn.type != ConnectionType.LOCAL) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.home_port_forwards)) }, leadingIcon = { Icon(Icons.Default.SwapHoriz, null) }, onClick = { menu = false; onForwards() })
+                }
+                DropdownMenuItem(text = { Text(stringResource(R.string.common_copy)) }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) }, onClick = { menu = false; onDuplicate() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.common_delete)) }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { menu = false; onDelete() })
+            }
+        }
+    }
+}
+
+/** Returns the accent colour associated with a transport type. */
+fun colorFor(type: ConnectionType): Color = when (type) {
+    ConnectionType.SSH -> Color(0xFF4655C4)
+    ConnectionType.MOSH -> Color(0xFF6D4FD8)
+    ConnectionType.LOCAL -> Color(0xFF4B5563)
+    ConnectionType.TELNET -> Color(0xFFC0560B)
+}
+
+@Composable
+/** Row showing a live session with title, endpoint, state indicator, and open/disconnect actions. */
+private fun SessionRow(session: TermSession, onOpen: () -> Unit, onDisconnect: () -> Unit, onRemove: () -> Unit) {
+    val state by session.state.collectAsState()
+    val title by session.title.collectAsState()
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        when (state.first) {
+            SessionState.CONNECTING, SessionState.AUTHENTICATING ->
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            SessionState.CONNECTED -> Box(Modifier.size(12.dp).clip(CircleShape).background(Color(0xFF2FA463)))
+            else -> Icon(Icons.Default.StopCircle, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+            Text(
+                when (state.first) {
+                    SessionState.CONNECTING -> stringResource(R.string.home_status_connecting)
+                    SessionState.AUTHENTICATING -> stringResource(R.string.home_status_authenticating)
+                    SessionState.CONNECTED -> connectionSubtitle(session.connection)
+                    SessionState.DISCONNECTED -> state.second?.let { stringResource(R.string.home_status_disconnected_detail, it) } ?: stringResource(R.string.home_status_disconnected)
+                    SessionState.FAILED -> stringResource(R.string.home_status_failed, state.second ?: stringResource(R.string.common_unknown_error))
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (session.isRunning) {
+            IconButton(onClick = onDisconnect) {
+                Icon(Icons.Default.StopCircle, contentDescription = stringResource(R.string.home_disconnect), tint = MaterialTheme.colorScheme.error)
+            }
+        } else {
+            IconButton(onClick = onRemove) {
+                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.common_close), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
