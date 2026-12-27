@@ -16,6 +16,8 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Partial wake lock while at least one terminal session is connected. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Allows the in-app updater to hand a downloaded APK to the system package installer. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Single application process hosting the Compose UI and SessionManager container. -->
     <application
@@ -68,5 +70,16 @@
         <receiver
             android:name=".service.SessionActionReceiver"
             android:exported="false" />
+
+        <!-- Shares staged update APKs from the cache with the system package installer. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 </manifest>

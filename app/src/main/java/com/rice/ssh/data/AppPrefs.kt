@@ -62,6 +62,7 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
  * @property syncIncludeIdentities Whether identity secrets are included in sync payloads.
  * @property syncPassphrase Encrypted sync passphrase stored locally.
  * @property syncLastTime Timestamp of the last completed sync in epoch milliseconds.
+ * @property updatePreview Whether update checks include GitHub pre-release builds.
  * @property settingsModified Timestamp of the last local settings edit, used for last-write-wins sync.
  */
 data class AppSettings(
@@ -107,6 +108,7 @@ data class AppSettings(
     val syncIncludeIdentities: Boolean = true,
     val syncPassphrase: String = "",
     val syncLastTime: Long = 0L,
+    val updatePreview: Boolean = false,
     val settingsModified: Long = 0L,
 ) {
     companion object {
@@ -172,6 +174,7 @@ class AppPrefs(private val context: Context) {
         val syncIncludeIdentities = booleanPreferencesKey("webdav:identities")
         val syncPassphrase = stringPreferencesKey("webdav:passphrase")
         val syncLastTime = longPreferencesKey("webdav:last_sync")
+        val updatePreview = booleanPreferencesKey("update:preview")
         val settingsModified = longPreferencesKey("sync:settings_modified")
     }
 
@@ -222,6 +225,7 @@ class AppPrefs(private val context: Context) {
         syncIncludeIdentities = this[Keys.syncIncludeIdentities] ?: true,
         syncPassphrase = this[Keys.syncPassphrase] ?: "",
         syncLastTime = this[Keys.syncLastTime] ?: 0L,
+        updatePreview = this[Keys.updatePreview] ?: false,
         settingsModified = this[Keys.settingsModified] ?: 0L,
     )
 
@@ -335,6 +339,9 @@ class AppPrefs(private val context: Context) {
     suspend fun setSyncPassphrase(encrypted: String) = edit(settingModified = false) { it[Keys.syncPassphrase] = encrypted }
     /** Records the completion timestamp of the last successful sync. */
     suspend fun setSyncTime(time: Long) = edit(settingModified = false) { it[Keys.syncLastTime] = time }
+
+    /** Persists whether update checks include pre-release GitHub releases. */
+    suspend fun setUpdatePreview(enabled: Boolean) = edit(settingModified = false) { it[Keys.updatePreview] = enabled }
 
 
     /**

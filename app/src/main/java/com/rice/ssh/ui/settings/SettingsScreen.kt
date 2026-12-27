@@ -26,12 +26,17 @@ import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.TextSnippet
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -59,11 +64,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewModelScope
 import com.rice.ssh.AppContainer
 import com.rice.ssh.R
+import android.text.format.Formatter
 import com.rice.ssh.data.AppSettings
+import com.rice.ssh.data.update.UpdateCheckResult
+import com.rice.ssh.data.update.UpdateException
+import com.rice.ssh.data.update.UpdateInstaller
+import com.rice.ssh.data.update.UpdateRelease
 import com.rice.ssh.terminal.TerminalTheme
 import com.rice.ssh.ui.common.ConfirmDialog
 import com.rice.ssh.ui.common.RiceCard
@@ -78,7 +90,28 @@ import com.rice.ssh.ui.security.PATTERN_MIN_LENGTH
 import com.rice.ssh.ui.security.biometricErrorMessage
 import com.rice.ssh.ui.security.rememberBiometricAvailability
 import com.rice.ssh.ui.security.rememberBiometricPrompter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * Observable state of the in-app GitHub update flow.
+ *
+ * @property checking Whether a release lookup is currently running.
+ * @property release Release shown in the update dialog, or null when no dialog is visible.
+ * @property downloading Whether [release] is currently being downloaded.
+ * @property downloadedBytes Bytes received for the active download.
+ * @property totalBytes Expected total bytes, or zero when the server did not report a length.
+ */
+data class UpdateUiState(
+    val checking: Boolean = false,
+    val release: UpdateRelease? = null,
+    val downloading: Boolean = false,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+)
 
 /**
  * State holder for application settings.
@@ -92,6 +125,17 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     val settings = container.prefs.settings
     /** Transient toast message consumed by the screen. */
     var message by mutableStateOf<String?>(null)
+    /** Installed application version name used for update checks and the About row. */
+    val currentVersion = container.updateManager.currentVersion()
+    /** Installed version formatted for the About section. */
+    val versionLabel = "$currentVersion (RiceSSH)"
+    /** Current state of the update check and download flow. */
+    var updateState by mutableStateOf(UpdateUiState())
+        private set
+    /** Staged APK from the most recent successful download, waiting for installation. */
+    private var downloadedApk: File? = null
+    /** Whether the app is waiting for the user to grant unknown-sources installation access. */
+    private var awaitingInstallPermission = false
 
     /** Launches a preference update on the ViewModel scope. */
     fun update(block: suspend () -> Unit) {
@@ -144,6 +188,134 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     /** Persists the app dark-theme mode (system, light, dark). */
     fun setDarkTheme(v: Int) = update { container.prefs.setDarkTheme(v) }
+    /** Persists whether update checks include pre-release GitHub builds. */
+    fun setUpdatePreview(enabled: Boolean) = update { container.prefs.setUpdatePreview(enabled) }
+
+    /**
+     * Queries GitHub Releases for a newer build and either shows the update dialog or a toast.
+     *
+     * The saved preview preference is read inside the coroutine so the latest toggle state is used.
+     * A visible dialog is populated only when a newer release with an APK asset is found.
+     */
+    fun checkForUpdate() {
+        val state = updateState
+        if (state.checking || state.downloading) return
+        updateState = state.copy(checking = true)
+        viewModelScope.launch {
+            try {
+                val previewEnabled = container.prefs.current().updatePreview
+                when (val result = container.updateManager.checkForUpdate(previewEnabled, currentVersion)) {
+                    UpdateCheckResult.UpToDate -> {
+                        updateState = updateState.copy(checking = false)
+                        message = container.context.getString(R.string.update_latest)
+                    }
+                    is UpdateCheckResult.Available -> {
+                        updateState = updateState.copy(checking = false, release = result.release)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: UpdateException) {
+                updateState = updateState.copy(checking = false)
+                message = e.message ?: container.context.getString(R.string.update_check_failed)
+            } catch (_: Exception) {
+                updateState = updateState.copy(checking = false)
+                message = container.context.getString(R.string.update_check_failed)
+            }
+        }
+    }
+
+    /** Hides the update dialog when no download is in progress. */
+    fun dismissUpdateDialog() {
+        if (!updateState.downloading) {
+            updateState = updateState.copy(release = null)
+        }
+    }
+
+    /**
+     * Downloads the release shown in the update dialog and launches installation on completion.
+     *
+     * Download progress is mirrored into [updateState] on the main dispatcher at a throttled rate.
+     * When the APK is ready, installation either starts immediately or opens the system
+     * unknown-sources setting screen; [onResume] retries installation once the user returns with
+     * permission granted.
+     */
+    fun downloadUpdate() {
+        val release = updateState.release ?: return
+        if (updateState.downloading) return
+        updateState = updateState.copy(
+            downloading = true,
+            downloadedBytes = 0L,
+            totalBytes = release.apkSize,
+        )
+        viewModelScope.launch {
+            try {
+                val file = container.updateManager.downloadApk(release) { downloaded, total ->
+                    withContext(Dispatchers.Main.immediate) {
+                        updateState = updateState.copy(
+                            downloadedBytes = downloaded,
+                            totalBytes = if (total > 0L) total else updateState.totalBytes,
+                        )
+                    }
+                }
+                downloadedApk = file
+                updateState = updateState.copy(
+                    downloading = false,
+                    release = null,
+                    downloadedBytes = 0L,
+                    totalBytes = 0L,
+                )
+                installDownloadedApk()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: UpdateException) {
+                updateState = updateState.copy(
+                    downloading = false,
+                    downloadedBytes = 0L,
+                    totalBytes = 0L,
+                )
+                message = e.message ?: container.context.getString(R.string.update_download_failed)
+            } catch (_: Exception) {
+                updateState = updateState.copy(
+                    downloading = false,
+                    downloadedBytes = 0L,
+                    totalBytes = 0L,
+                )
+                message = container.context.getString(R.string.update_download_failed)
+            }
+        }
+    }
+
+    /**
+     * Retries installation after returning from the unknown-sources permission screen.
+     *
+     * Called from the composable's `ON_RESUME` observer and does nothing unless the updater is
+     * actually waiting for installation permission.
+     */
+    fun onResume() {
+        if (awaitingInstallPermission && UpdateInstaller.canRequestPackageInstalls(container.context)) {
+            awaitingInstallPermission = false
+            installDownloadedApk()
+        }
+    }
+
+    /** Starts the package installer directly or opens the permission screen first when required. */
+    private fun installDownloadedApk() {
+        val apk = downloadedApk ?: return
+        val context = container.context
+        if (!UpdateInstaller.canRequestPackageInstalls(context)) {
+            awaitingInstallPermission = true
+            if (!UpdateInstaller.openInstallPermissionSettings(context)) {
+                awaitingInstallPermission = false
+                message = context.getString(R.string.update_install_permission_failed)
+            }
+            return
+        }
+        if (!UpdateInstaller.install(context, apk)) {
+            message = context.getString(R.string.update_install_failed)
+        }
+    }
+
     /** Persists the selected terminal theme ID. */
     fun setTerminalTheme(v: Int) = update { container.prefs.setTerminalTheme(v) }
     /** Persists the selected terminal font asset path. */
@@ -195,6 +367,7 @@ fun SettingsScreen(
     val vm = containerViewModel { SettingsViewModel(it) }
     val context = LocalContext.current
     val settings by vm.settings.collectAsState(initial = null)
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResume() }
 
     var moshInput by remember { mutableStateOf<String?>(null) }
     var showLockSetup by remember { mutableStateOf(false) }
@@ -331,7 +504,33 @@ fun SettingsScreen(
             }
 
             SettingsSection(stringResource(R.string.settings_section_about), Icons.Default.Info) {
-                ValueRow(stringResource(R.string.settings_version), "1.0.0 (RiceSSH)") {}
+                ValueRow(stringResource(R.string.settings_version), vm.versionLabel) {}
+                RowDivider()
+                SwitchRow(
+                    stringResource(R.string.settings_update_preview),
+                    s.updatePreview,
+                    stringResource(R.string.settings_update_preview_desc),
+                ) { vm.setUpdatePreview(it) }
+                RowDivider()
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Button(
+                        onClick = { vm.checkForUpdate() },
+                        enabled = !vm.updateState.checking && !vm.updateState.downloading,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (vm.updateState.checking) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = LocalContentColor.current,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.settings_checking_update))
+                        } else {
+                            Text(stringResource(R.string.settings_check_update))
+                        }
+                    }
+                }
             }
         }
     }
@@ -399,6 +598,84 @@ fun SettingsScreen(
                 }
             },
         )
+    }
+
+    val update = vm.updateState
+    val release = update.release
+    if (release != null) {
+        RiceDialog(
+            icon = Icons.Default.SystemUpdate,
+            title = stringResource(R.string.update_dialog_title),
+            onDismissRequest = { vm.dismissUpdateDialog() },
+            confirmButton = {
+                if (!update.downloading) {
+                    TextButton(onClick = { vm.downloadUpdate() }) {
+                        Text(stringResource(R.string.update_action_update))
+                    }
+                }
+            },
+            dismissButton = {
+                if (!update.downloading) {
+                    TextButton(onClick = { vm.dismissUpdateDialog() }) {
+                        Text(stringResource(R.string.common_cancel))
+                    }
+                }
+            },
+        ) {
+            Text(
+                stringResource(R.string.update_dialog_version, release.tagName),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            if (release.prerelease) {
+                Text(
+                    stringResource(R.string.update_dialog_prerelease),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (release.notes.isNotBlank()) {
+                Text(
+                    release.notes.trim(),
+                    modifier = Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState()),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            if (update.downloading) {
+                val total = update.totalBytes
+                val downloaded = update.downloadedBytes
+                if (total > 0L) {
+                    val fraction = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        stringResource(R.string.update_download_progress, (fraction * 100f).toInt()),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        stringResource(
+                            R.string.update_download_progress_size,
+                            Formatter.formatShortFileSize(context, downloaded),
+                            Formatter.formatShortFileSize(context, total),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text(
+                        stringResource(
+                            R.string.update_download_progress_size,
+                            Formatter.formatShortFileSize(context, downloaded),
+                            "…",
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
     }
 }
 

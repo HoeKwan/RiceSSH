@@ -509,4 +509,27 @@
     <string name="pf_remote_port_range_err">远端端口必须在 1 到 65535 之间</string>
     <string name="pf_local_bind_failed">无法绑定本地端口 %1$d：%2$s</string>
     <string name="pf_remote_forward_failed">无法转发远端端口 %1$d：%2$s</string>
+
+    <!-- GitHub Releases 应用内更新。 -->
+    <string name="settings_update_preview">预览版</string>
+    <string name="settings_update_preview_desc">检查更新时包含 Pre 预览版本</string>
+    <string name="settings_check_update">检查更新</string>
+    <string name="settings_checking_update">正在检查…</string>
+    <string name="update_latest">已是最新版本</string>
+    <string name="update_check_failed">检查更新失败</string>
+    <string name="update_check_failed_http">GitHub 返回 HTTP %1$d</string>
+    <string name="update_check_failed_network">检查更新时网络错误：%1$s</string>
+    <string name="update_check_invalid_response">GitHub 返回的数据无效</string>
+    <string name="update_dialog_title">发现新版本</string>
+    <string name="update_dialog_version">版本：%1$s</string>
+    <string name="update_dialog_prerelease">Pre 预览版本</string>
+    <string name="update_action_update">更新</string>
+    <string name="update_download_progress">正在下载… %1$d%%</string>
+    <string name="update_download_progress_size">%1$s / %2$s</string>
+    <string name="update_download_failed">下载更新失败</string>
+    <string name="update_download_failed_http">下载失败，HTTP %1$d</string>
+    <string name="update_download_failed_network">下载时网络错误：%1$s</string>
+    <string name="update_download_empty">下载的 APK 为空</string>
+    <string name="update_install_failed">无法启动安装程序</string>
+    <string name="update_install_permission_failed">无法打开“安装未知应用”设置</string>
 </resources>

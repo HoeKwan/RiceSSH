@@ -11,6 +11,7 @@ import com.rice.ssh.data.PortForwardRepository
 import com.rice.ssh.data.SnippetRepository
 import com.rice.ssh.data.SshKeyRepository
 import com.rice.ssh.data.sync.SyncManager
+import com.rice.ssh.data.update.UpdateManager
 import com.rice.ssh.service.AppNotifications
 import com.rice.ssh.ssh.SessionManager
 
@@ -32,6 +33,7 @@ import com.rice.ssh.ssh.SessionManager
  * @property portForwardRepo Repository for SSH port-forward rules.
  * @property hostKeyRepo Repository for trusted SSH host keys.
  * @property syncManager Two-way encrypted WebDAV synchronisation coordinator.
+ * @property updateManager GitHub Releases update checker and APK download coordinator.
  * @property notifications Notification channel helper for session and bell alerts.
  * @property sessionManager Manager that owns all live terminal sessions.
  */
@@ -56,6 +58,8 @@ class AppContainer(val context: Context) {
     val hostKeyRepo = HostKeyRepository(database)
     /** WebDAV synchronisation coordinator shared across UI and background work. */
     val syncManager = SyncManager(connectionRepo, identityRepo, sshKeyRepo, snippetRepo, portForwardRepo, prefs, crypto, context)
+    /** GitHub Releases update checker and APK download coordinator. */
+    val updateManager = UpdateManager(context)
     /** Notification helper for session status and terminal bell events. */
     val notifications = AppNotifications(context)
     /** Manager responsible for creating, tracking, and closing live sessions. */

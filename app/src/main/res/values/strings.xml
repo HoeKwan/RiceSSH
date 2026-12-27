@@ -509,4 +509,27 @@
     <string name="pf_remote_port_range_err">Remote port must be between 1 and 65535</string>
     <string name="pf_local_bind_failed">Could not bind local port %1$d: %2$s</string>
     <string name="pf_remote_forward_failed">Could not forward remote port %1$d: %2$s</string>
+
+    <!-- In-app updates from GitHub Releases. -->
+    <string name="settings_update_preview">Preview builds</string>
+    <string name="settings_update_preview_desc">Include pre-release versions when checking for updates</string>
+    <string name="settings_check_update">Check for updates</string>
+    <string name="settings_checking_update">Checking…</string>
+    <string name="update_latest">You are on the latest version</string>
+    <string name="update_check_failed">Failed to check for updates</string>
+    <string name="update_check_failed_http">GitHub returned HTTP %1$d</string>
+    <string name="update_check_failed_network">Network error while checking for updates: %1$s</string>
+    <string name="update_check_invalid_response">Invalid response from GitHub</string>
+    <string name="update_dialog_title">Update available</string>
+    <string name="update_dialog_version">Version: %1$s</string>
+    <string name="update_dialog_prerelease">Pre-release build</string>
+    <string name="update_action_update">Update</string>
+    <string name="update_download_progress">Downloading… %1$d%%</string>
+    <string name="update_download_progress_size">%1$s / %2$s</string>
+    <string name="update_download_failed">Failed to download update</string>
+    <string name="update_download_failed_http">Download failed with HTTP %1$d</string>
+    <string name="update_download_failed_network">Network error while downloading: %1$s</string>
+    <string name="update_download_empty">Downloaded APK is empty</string>
+    <string name="update_install_failed">Unable to launch the package installer</string>
+    <string name="update_install_permission_failed">Unable to open unknown-app installation settings</string>
 </resources>
