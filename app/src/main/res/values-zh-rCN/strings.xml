@@ -280,6 +280,7 @@
     <string name="settings_timeout_30m">30 分钟</string>
     <string name="settings_timeout_1h">1 小时</string>
     <string name="settings_webdav_sync">WebDAV同步</string>
+    <string name="settings_webdav_sync_desc">同步主机、分组与密钥</string>
     <string name="settings_version">版本</string>
     <string name="webdav_url_required">请填写 WebDAV 地址</string>
     <string name="webdav_connected">连接成功</string>

@@ -280,6 +280,7 @@
     <string name="settings_timeout_30m">30 minutes</string>
     <string name="settings_timeout_1h">1 hour</string>
     <string name="settings_webdav_sync">WebDAV sync</string>
+    <string name="settings_webdav_sync_desc">Sync hosts, groups and keys</string>
     <string name="settings_version">Version</string>
     <string name="webdav_url_required">Enter a WebDAV URL</string>
     <string name="webdav_connected">Connection succeeded</string>

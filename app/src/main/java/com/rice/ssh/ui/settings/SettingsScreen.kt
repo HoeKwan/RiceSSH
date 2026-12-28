@@ -517,7 +517,10 @@ fun SettingsScreen(
             }
 
             SettingsSection(stringResource(R.string.settings_section_sync), Icons.Default.Cloud) {
-                ValueRow(stringResource(R.string.settings_webdav_sync), "") { onOpenSync() }
+                ValueRow(
+                    stringResource(R.string.settings_webdav_sync),
+                    stringResource(R.string.settings_webdav_sync_desc),
+                ) { onOpenSync() }
             }
 
             SettingsSection(stringResource(R.string.settings_section_about), Icons.Default.Info) {
