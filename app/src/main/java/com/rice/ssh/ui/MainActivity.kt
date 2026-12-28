@@ -11,10 +11,16 @@ import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -141,14 +147,28 @@ class MainActivity : FragmentActivity() {
             RiceTheme(darkThemeSetting = darkSetting) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val pinEnabled = settings?.pinEnabled == true
-                    if (pinEnabled && locked) {
-                        LockScreen(onBack = null, onUnlocked = { locked = false })
-                    } else {
-                        RiceNavHost(
-                            container = container,
-                            pendingRoute = pendingRoute,
-                            onPendingRouteConsumed = { pendingRoute = null },
-                        )
+                    AnimatedContent(
+                        targetState = pinEnabled && locked,
+                        transitionSpec = {
+                            if (targetState) {
+                                (fadeIn(tween(220)) + scaleIn(initialScale = 0.94f, animationSpec = tween(220))) togetherWith
+                                    (fadeOut(tween(180)) + scaleOut(targetScale = 1.04f, animationSpec = tween(180)))
+                            } else {
+                                (fadeIn(tween(260)) + scaleIn(initialScale = 0.96f, animationSpec = tween(260))) togetherWith
+                                    (fadeOut(tween(220)) + scaleOut(targetScale = 1.06f, animationSpec = tween(220)))
+                            }
+                        },
+                        label = "lockTransition",
+                    ) { showLock ->
+                        if (showLock) {
+                            LockScreen(onBack = null, onUnlocked = { locked = false })
+                        } else {
+                            RiceNavHost(
+                                container = container,
+                                pendingRoute = pendingRoute,
+                                onPendingRouteConsumed = { pendingRoute = null },
+                            )
+                        }
                     }
                 }
             }

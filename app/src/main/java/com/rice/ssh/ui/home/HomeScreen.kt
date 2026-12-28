@@ -7,6 +7,13 @@ import com.rice.ssh.ui.common.connectionTypeLabel
 
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.animateBounds
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -24,7 +31,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -71,7 +80,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -81,8 +92,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -90,6 +104,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.rice.ssh.data.AppSettings
 import com.rice.ssh.data.Connection
 import com.rice.ssh.data.ConnectionGroup
@@ -156,8 +171,10 @@ fun HomeScreen(
     var newGroupDialog by remember { mutableStateOf(false) }
     var groupDragOrder by remember { mutableStateOf<List<String>?>(null) }
     var draggingGroupId by remember { mutableStateOf<String?>(null) }
-    var groupDragAccum by remember { mutableFloatStateOf(0f) }
-    val groupStepPx = with(LocalDensity.current) { 52.dp.toPx() }
+    var connectionDragging by remember { mutableStateOf(false) }
+    var groupDragPointerY by remember { mutableFloatStateOf(0f) }
+    var groupDragGrabY by remember { mutableFloatStateOf(0f) }
+    val listState = rememberLazyListState()
 
     fun submitQuick() {
         if (quickText.isBlank()) return
@@ -246,6 +263,8 @@ fun HomeScreen(
         },
     ) { padding ->
         LazyColumn(
+            state = listState,
+            userScrollEnabled = draggingGroupId == null && !connectionDragging,
             modifier = Modifier.fillMaxSize().padding(padding).imePadding(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -427,32 +446,74 @@ fun HomeScreen(
                     )
                     val collapsed = group.id in collapsedGroups
                     item(key = "group-${group.id}") {
+                        val headerHeightPx = with(LocalDensity.current) { 52.dp.toPx() }
+                        val isDragging = draggingGroupId == group.id
+                        val visibleInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "group-${group.id}" }
+                        val dragTranslationTarget = if (isDragging && visibleInfo != null) {
+                            groupDragPointerY - (visibleInfo.offset + groupDragGrabY)
+                        } else {
+                            0f
+                        }
+                        val dragTranslation by animateFloatAsState(
+                            targetValue = dragTranslationTarget,
+                            animationSpec = if (isDragging) snap() else spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                            label = "groupDragTranslation",
+                        )
+                        val lift by animateFloatAsState(
+                            targetValue = if (isDragging) 1.03f else 1f,
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                            label = "groupDragLift",
+                        )
+                        val elevation by animateDpAsState(
+                            targetValue = if (isDragging) 12.dp else 0.dp,
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+                            label = "groupDragElevation",
+                        )
+                        val dragShape = remember { RoundedCornerShape(14.dp) }
                         val dragModifier = rememberReorderDragModifier(
                             key = "group-drag-${group.id}",
-                            onStart = {
+                            onStart = { startOffset ->
+                                val top = listState.layoutInfo.visibleItemsInfo
+                                    .firstOrNull { it.key == "group-${group.id}" }?.offset ?: 0
                                 groupDragOrder = displayedGroups.map { it.id }
                                 draggingGroupId = group.id
-                                groupDragAccum = 0f
+                                groupDragGrabY = startOffset.y
+                                groupDragPointerY = top + startOffset.y
                             },
                             onDrag = { deltaY ->
-                                val order = groupDragOrder
-                                if (order != null) {
-                                    val from = order.indexOf(group.id)
-                                    if (from >= 0) {
-                                        groupDragAccum += deltaY
-                                        val steps = (groupDragAccum / groupStepPx).roundToInt()
-                                        if (steps != 0) {
-                                            val target = (from + steps).coerceIn(0, order.lastIndex)
-                                            if (target != from) {
-                                                val next = order.toMutableList()
-                                                next.removeAt(from)
-                                                next.add(target, group.id)
-                                                groupDragOrder = next
-                                                groupDragAccum = 0f
-                                            }
+                                groupDragPointerY += deltaY
+                                val order = groupDragOrder ?: return@rememberReorderDragModifier
+                                if (order.indexOf(group.id) < 0) return@rememberReorderDragModifier
+                                val working = order.toMutableList()
+                                val info = listState.layoutInfo.visibleItemsInfo
+                                val draggedCenter = groupDragPointerY - groupDragGrabY + headerHeightPx / 2f
+                                var moved = true
+                                while (moved) {
+                                    moved = false
+                                    val current = working.indexOf(group.id)
+                                    if (current < 0) break
+                                    if (current < working.lastIndex) {
+                                        val next = info.firstOrNull { it.key == "group-${working[current + 1]}" }
+                                        if (next != null && draggedCenter > next.offset + next.size / 2f) {
+                                            working.removeAt(current)
+                                            working.add(current + 1, group.id)
+                                            moved = true
+                                            continue
+                                        }
+                                    }
+                                    if (current > 0) {
+                                        val prev = info.firstOrNull { it.key == "group-${working[current - 1]}" }
+                                        if (prev != null && draggedCenter < prev.offset + prev.size / 2f) {
+                                            working.removeAt(current)
+                                            working.add(current - 1, group.id)
+                                            moved = true
                                         }
                                     }
                                 }
+                                if (working != order) groupDragOrder = working
                             },
                             onEnd = {
                                 draggingGroupId = null
@@ -468,6 +529,22 @@ fun HomeScreen(
                                 groupDragOrder = null
                             },
                         )
+                        val headerModifier = Modifier
+                            .zIndex(if (isDragging || dragTranslation != 0f) 1f else 0f)
+                            .then(if (isDragging) Modifier else Modifier.animateItem())
+                            .graphicsLayer {
+                                translationY = dragTranslation
+                                scaleX = lift
+                                scaleY = lift
+                                shadowElevation = elevation.toPx()
+                                shape = dragShape
+                                clip = false
+                            }
+                            .background(
+                                color = if (isDragging) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
+                                shape = dragShape,
+                            )
+                            .then(dragModifier)
                         GroupHeader(
                             name = group.name,
                             count = items.size,
@@ -477,20 +554,23 @@ fun HomeScreen(
                             },
                             onEdit = { onEditGroup(group.id) },
                             onDelete = { deleteTarget = HomeDeleteTarget.Group(group) },
-                            modifier = dragModifier.alpha(if (draggingGroupId == group.id) 0.6f else 1f),
+                            modifier = headerModifier,
                         )
                     }
                     if (!collapsed && items.isNotEmpty()) {
                         item(key = "group-hosts-${group.id}") {
-                            HostGroupCard(
-                                connections = items,
-                                onConnect = { onOpenTerminal(it.id) },
-                                onEdit = { onEditConnection(it.id) },
-                                onForwards = { onOpenPortForwards(it.id) },
-                                onDuplicate = { vm.duplicateConnection(it.id) },
-                                onDelete = { deleteTarget = HomeDeleteTarget.Conn(it) },
-                                onReorder = { vm.reorderConnections(it) },
-                            )
+                            Box(Modifier.animateItem()) {
+                                HostGroupCard(
+                                    connections = items,
+                                    onConnect = { onOpenTerminal(it.id) },
+                                    onEdit = { onEditConnection(it.id) },
+                                    onForwards = { onOpenPortForwards(it.id) },
+                                    onDuplicate = { vm.duplicateConnection(it.id) },
+                                    onDelete = { deleteTarget = HomeDeleteTarget.Conn(it) },
+                                    onReorder = { vm.reorderConnections(it) },
+                                    onDraggingChanged = { connectionDragging = it },
+                                )
+                            }
                         }
                     }
                 }
@@ -499,19 +579,38 @@ fun HomeScreen(
                     if (groups.isNotEmpty()) {
                         val collapsed = "ungrouped" in collapsedGroups
                         item(key = "ungrouped-header") {
-                            GroupHeader(
-                                name = stringResource(R.string.home_ungrouped),
-                                count = sortedUngrouped.size,
-                                collapsed = collapsed,
-                                onToggle = {
-                                    collapsedGroups = if (collapsed) collapsedGroups - "ungrouped" else collapsedGroups + "ungrouped"
-                                },
-                                onEdit = null,
-                                onDelete = null,
-                            )
+                            Box(Modifier.animateItem()) {
+                                GroupHeader(
+                                    name = stringResource(R.string.home_ungrouped),
+                                    count = sortedUngrouped.size,
+                                    collapsed = collapsed,
+                                    onToggle = {
+                                        collapsedGroups = if (collapsed) collapsedGroups - "ungrouped" else collapsedGroups + "ungrouped"
+                                    },
+                                    onEdit = null,
+                                    onDelete = null,
+                                )
+                            }
                         }
                         if (!collapsed) {
                             item(key = "ungrouped-hosts") {
+                                Box(Modifier.animateItem()) {
+                                    HostGroupCard(
+                                        connections = sortedUngrouped,
+                                        onConnect = { onOpenTerminal(it.id) },
+                                        onEdit = { onEditConnection(it.id) },
+                                        onForwards = { onOpenPortForwards(it.id) },
+                                        onDuplicate = { vm.duplicateConnection(it.id) },
+                                        onDelete = { deleteTarget = HomeDeleteTarget.Conn(it) },
+                                        onReorder = { vm.reorderConnections(it) },
+                                        onDraggingChanged = { connectionDragging = it },
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        item(key = "all-hosts") {
+                            Box(Modifier.animateItem()) {
                                 HostGroupCard(
                                     connections = sortedUngrouped,
                                     onConnect = { onOpenTerminal(it.id) },
@@ -520,20 +619,9 @@ fun HomeScreen(
                                     onDuplicate = { vm.duplicateConnection(it.id) },
                                     onDelete = { deleteTarget = HomeDeleteTarget.Conn(it) },
                                     onReorder = { vm.reorderConnections(it) },
+                                    onDraggingChanged = { connectionDragging = it },
                                 )
                             }
-                        }
-                    } else {
-                        item(key = "all-hosts") {
-                            HostGroupCard(
-                                connections = sortedUngrouped,
-                                onConnect = { onOpenTerminal(it.id) },
-                                onEdit = { onEditConnection(it.id) },
-                                onForwards = { onOpenPortForwards(it.id) },
-                                onDuplicate = { vm.duplicateConnection(it.id) },
-                                onDelete = { deleteTarget = HomeDeleteTarget.Conn(it) },
-                                onReorder = { vm.reorderConnections(it) },
-                            )
                         }
                     }
                 }
@@ -633,7 +721,7 @@ private fun GroupHeader(
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(
-        modifier = modifier.fillMaxWidth().clickable(onClick = onToggle).padding(start = 4.dp, end = 0.dp, top = 4.dp, bottom = 0.dp),
+        modifier = modifier.fillMaxWidth().height(52.dp).clickable(onClick = onToggle).padding(start = 4.dp, end = 0.dp, top = 4.dp, bottom = 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TonalIcon(
@@ -684,6 +772,7 @@ private fun GroupHeader(
     }
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 /** Card container grouping the host rows and actions for a single group or ungrouped section. */
 private fun HostGroupCard(
@@ -694,10 +783,13 @@ private fun HostGroupCard(
     onDuplicate: (Connection) -> Unit,
     onDelete: (Connection) -> Unit,
     onReorder: (List<String>) -> Unit,
+    onDraggingChanged: (Boolean) -> Unit,
 ) {
     var localOrder by remember { mutableStateOf<List<String>?>(null) }
     var draggingId by remember { mutableStateOf<String?>(null) }
-    var dragAccum by remember { mutableFloatStateOf(0f) }
+    var dragStartIndex by remember { mutableIntStateOf(-1) }
+    var dragTotalY by remember { mutableFloatStateOf(0f) }
+    var dragVisualOffset by remember { mutableFloatStateOf(0f) }
     val rowStepPx = with(LocalDensity.current) { 64.dp.toPx() }
     val displayed = localOrder?.let { order ->
         val byId = connections.associateBy { it.id }
@@ -711,66 +803,129 @@ private fun HostGroupCard(
         }
     }
     RiceCard {
-        Column {
-            displayed.forEachIndexed { index, conn ->
-                if (index > 0) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 68.dp, end = 16.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                    )
-                }
-                val dragModifier = rememberReorderDragModifier(
-                    key = "connection-drag-${conn.id}",
-                    onStart = {
-                        localOrder = displayed.map { it.id }
-                        draggingId = conn.id
-                        dragAccum = 0f
-                    },
-                    onDrag = { deltaY ->
-                        val order = localOrder
-                        if (order != null) {
-                            val from = order.indexOf(conn.id)
-                            if (from >= 0) {
-                                dragAccum += deltaY
-                                val steps = (dragAccum / rowStepPx).roundToInt()
-                                if (steps != 0) {
-                                    val target = (from + steps).coerceIn(0, order.lastIndex)
-                                    if (target != from) {
+        LookaheadScope {
+            val lookahead = this
+            Column {
+                displayed.forEachIndexed { index, conn ->
+                    key(conn.id) {
+                        val isDragging = draggingId == conn.id
+                        val settleOffset by animateFloatAsState(
+                            targetValue = if (isDragging) dragVisualOffset else 0f,
+                            animationSpec = if (isDragging) snap() else spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                            label = "connectionDragOffset",
+                        )
+                        val lift by animateFloatAsState(
+                            targetValue = if (isDragging) 1.025f else 1f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMedium,
+                            ),
+                            label = "connectionDragLift",
+                        )
+                        val elevation by animateDpAsState(
+                            targetValue = if (isDragging) 10.dp else 0.dp,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMedium,
+                            ),
+                            label = "connectionDragElevation",
+                        )
+                        val dragShape = remember { RoundedCornerShape(16.dp) }
+                        val dragModifier = rememberReorderDragModifier(
+                            key = "connection-drag-${conn.id}",
+                            onStart = {
+                                localOrder = displayed.map { it.id }
+                                draggingId = conn.id
+                                dragStartIndex = displayed.indexOfFirst { it.id == conn.id }
+                                dragTotalY = 0f
+                                dragVisualOffset = 0f
+                                onDraggingChanged(true)
+                            },
+                            onDrag = { deltaY ->
+                                val order = localOrder
+                                val start = dragStartIndex
+                                if (order != null && start >= 0) {
+                                    dragTotalY += deltaY
+                                    val desired = (start + (dragTotalY / rowStepPx).roundToInt())
+                                        .coerceIn(0, order.lastIndex)
+                                    val current = order.indexOf(conn.id)
+                                    if (current >= 0 && desired != current) {
                                         val next = order.toMutableList()
-                                        next.removeAt(from)
-                                        next.add(target, conn.id)
+                                        next.removeAt(current)
+                                        next.add(desired, conn.id)
                                         localOrder = next
-                                        dragAccum = 0f
                                     }
+                                    val newIndex = (localOrder ?: order).indexOf(conn.id).coerceAtLeast(0)
+                                    dragVisualOffset = dragTotalY - (newIndex - start) * rowStepPx
                                 }
-                            }
-                        }
-                    },
-                    onEnd = {
-                        draggingId = null
-                        val order = localOrder
-                        if (order != null && order != connections.map { it.id }) {
-                            onReorder(order)
+                            },
+                            onEnd = {
+                                draggingId = null
+                                dragStartIndex = -1
+                                onDraggingChanged(false)
+                                val order = localOrder
+                                if (order != null && order != connections.map { it.id }) {
+                                    onReorder(order)
+                                } else {
+                                    localOrder = null
+                                }
+                            },
+                            onCancel = {
+                                draggingId = null
+                                dragStartIndex = -1
+                                onDraggingChanged(false)
+                                localOrder = null
+                            },
+                        )
+                        val placementModifier = if (isDragging) {
+                            Modifier
                         } else {
-                            localOrder = null
+                            Modifier.animateBounds(
+                                lookaheadScope = lookahead,
+                                animateMotionFrameOfReference = false,
+                            )
                         }
-                    },
-                    onCancel = {
-                        draggingId = null
-                        localOrder = null
-                    },
-                )
-                ConnectionRow(
-                    conn = conn,
-                    onClick = { onConnect(conn) },
-                    onEdit = { onEdit(conn) },
-                    onForwards = { onForwards(conn) },
-                    onDuplicate = { onDuplicate(conn) },
-                    onDelete = { onDelete(conn) },
-                    dragModifier = dragModifier,
-                    dragging = draggingId == conn.id,
-                )
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .zIndex(if (isDragging || settleOffset != 0f) 1f else 0f)
+                                .then(placementModifier)
+                                .graphicsLayer {
+                                    translationY = settleOffset
+                                    scaleX = lift
+                                    scaleY = lift
+                                    shadowElevation = elevation.toPx()
+                                    shape = dragShape
+                                    clip = false
+                                }
+                                .background(
+                                    color = if (isDragging) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
+                                    shape = dragShape,
+                                ),
+                        ) {
+                            if (index > 0) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 68.dp, end = 16.dp),
+                                    thickness = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                )
+                            }
+                            ConnectionRow(
+                                conn = conn,
+                                onClick = { onConnect(conn) },
+                                onEdit = { onEdit(conn) },
+                                onForwards = { onForwards(conn) },
+                                onDuplicate = { onDuplicate(conn) },
+                                onDelete = { onDelete(conn) },
+                                dragModifier = dragModifier,
+                                dragging = isDragging,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -791,7 +946,7 @@ private fun ConnectionRow(
     var menu by remember(conn.id) { mutableStateOf(false) }
     Row(
         modifier = Modifier.fillMaxWidth()
-            .alpha(if (dragging) 0.65f else 1f)
+            .height(64.dp)
             .then(dragModifier)
             .clickable(onClick = onClick)
             .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
@@ -914,7 +1069,7 @@ private fun sortGroups(
 @Composable
 private fun rememberReorderDragModifier(
     key: Any?,
-    onStart: () -> Unit,
+    onStart: (Offset) -> Unit,
     onDrag: (Float) -> Unit,
     onEnd: () -> Unit,
     onCancel: () -> Unit,
@@ -925,7 +1080,7 @@ private fun rememberReorderDragModifier(
     val cancel by rememberUpdatedState(onCancel)
     return Modifier.pointerInput(key) {
         detectDragGesturesAfterLongPress(
-            onDragStart = { start() },
+            onDragStart = { offset -> start(offset) },
             onDrag = { change, dragAmount ->
                 change.consume()
                 drag(dragAmount.y)
