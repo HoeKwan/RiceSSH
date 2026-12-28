@@ -4,16 +4,20 @@ import kotlinx.coroutines.delay
 import java.util.Base64
 
 /**
- * Shared terminal payload builder for commands and multi-line scripts.
+ * Shared terminal payload builder for quick commands and scripts.
  *
  * Any content containing a line whose first non-whitespace character is `#` is treated as a
- * script. Scripts are sent in one here-document batch after terminal echo and secondary prompts
- * have been disabled, so their body neither appears in the terminal nor executes line by line.
- * Plain commands are written unchanged.
+ * script. Shell scripts are executed in the current interactive shell after terminal echo and
+ * prompts have been hidden, so `cd`, `sudo su`, and other interactive commands keep working.
+ * Non-shell scripts are streamed through a here-document to their interpreter. Plain commands
+ * are written unchanged.
  */
 object ScriptExecution {
-    /** Default pause between disabling terminal echo and sending the script body. */
+    /** Default pause between disabling terminal echo and sending the hidden payload. */
     const val DEFAULT_STAGE_DELAY_MS = 240L
+
+    /** Interpreters that should receive a here-document instead of running as shell commands. */
+    private val NON_SHELL_INTERPRETERS = setOf("python", "python3", "node", "nodejs", "perl", "ruby")
 
     /**
      * Returns whether [content] should be treated as a script.
@@ -35,9 +39,9 @@ object ScriptExecution {
      * Sends command or script [content] to an interactive shell using [write].
      *
      * Plain commands are written directly. PowerShell scripts use a single encoded command line.
-     * POSIX-style scripts first disable echo/prompts, pause for the remote shell to apply them,
-     * then stream the full script inside a quoted here-document to a single interpreter process.
-     * Echo and prompts are restored immediately after that process exits.
+     * Non-shell scripts are streamed through a here-document to their interpreter. Shell scripts
+     * run in the active interactive shell with echo and prompts hidden, preserving shell state and
+     * interactive commands such as `sudo su`.
      */
     suspend fun send(
         content: String,
@@ -55,14 +59,52 @@ object ScriptExecution {
             return
         }
 
+        write(terminalBytes("stty -echo 2>/dev/null\n"))
+        delay(stageDelayMs)
         val interpreter = interpreterFor(normalized)
+        val hiddenPayload = if (interpreter in NON_SHELL_INTERPRETERS) {
+            buildInterpreterPayload(normalized, interpreter)
+        } else {
+            buildShellPayload(normalized)
+        }
+        write(terminalBytes(hiddenPayload))
+    }
+
+    /**
+     * Builds a payload that blanks the active prompt, clears the echoed prelude, runs the script,
+     * and restores prompts and echo. Shell scripts stay in the current shell so directory changes
+     * and interactive programs behave like manually entered commands.
+     */
+    private fun buildShellPayload(normalized: String): String {
+        val lines = normalized.split('\n')
+        val interactiveIndex = lines.indexOfFirst(::isInteractiveShellLine)
+        return buildString {
+            append(prelude())
+            if (interactiveIndex < 0) {
+                lines.forEach { append(it).append('\n') }
+                append(restorePrompt())
+            } else {
+                lines.take(interactiveIndex).forEach { append(it).append('\n') }
+                append(lines[interactiveIndex].trimEnd())
+                append("; ")
+                append(restorePrompt())
+                val remaining = lines.drop(interactiveIndex + 1)
+                // The nested login shell consumes these lines from the terminal queue. Run them
+                // inside one brace group so `cd` persists, and restore echo for manual typing.
+                append("PS2=; {\n")
+                append("printf '\\033[2K\\r'\n")
+                remaining.forEach { append(it).append('\n') }
+                append("}; stty echo 2>/dev/null\n")
+            }
+        }
+    }
+
+    /** Builds a hidden here-document payload for Python, Node, Perl, or Ruby scripts. */
+    private fun buildInterpreterPayload(normalized: String, interpreter: String): String {
         var marker = "__RICE_SSH_SCRIPT_EOF__"
         while (normalized.contains(marker)) marker += "_X"
-
-        val prelude =
-            "__rp1=\$PS1; __rp2=\$PS2; PS1=; PS2=; stty -echo 2>/dev/null; " +
-                "printf '\\033[1A\\033[2K\\r'"
-        val body = buildString {
+        return buildString {
+            append(prelude())
             append(interpreter)
             append(" <<'")
             append(marker)
@@ -71,12 +113,35 @@ object ScriptExecution {
             append('\n')
             append(marker)
             append('\n')
-            append("PS1=\$__rp1; PS2=\$__rp2; stty echo 2>/dev/null\n")
+            append(restorePrompt())
         }
+    }
 
-        write(terminalBytes(prelude + "\n"))
-        delay(stageDelayMs)
-        write(terminalBytes(body))
+    /** Hidden setup that blanks prompts and clears the initial echoed `stty` command line. */
+    private fun prelude(): String =
+        "__rp1=\$PS1; __rp2=\$PS2; PS1=; PS2=; " +
+            "printf '\\033[2K\\r\\033[1A\\033[2K\\r'\n"
+
+    /** Restores the saved prompt variables and terminal echo after script completion. */
+    private fun restorePrompt(): String =
+        "PS1=\$__rp1; PS2=\$__rp2; stty echo 2>/dev/null\n"
+
+    /** Returns whether [line] starts an interactive shell such as `sudo su` or `sudo -i`. */
+    private fun isInteractiveShellLine(line: String): Boolean {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("#")) return false
+        if (Regex("^su(\\s|$)").containsMatchIn(trimmed) &&
+            !Regex("\\s-c(\\s|$)").containsMatchIn(trimmed)
+        ) {
+            return true
+        }
+        if (Regex("^sudo\\s+(-i|-s|--login|--shell)(\\s|$)").containsMatchIn(trimmed)) return true
+        if (Regex("^sudo\\s+su(\\s|$)").containsMatchIn(trimmed) &&
+            !Regex("\\s-c(\\s|$)").containsMatchIn(trimmed)
+        ) {
+            return true
+        }
+        return false
     }
 
     /** Extracts a safe interpreter name from a shebang, defaulting to bash. */
