@@ -7,13 +7,18 @@ import com.rice.ssh.data.AppSettings
 import com.rice.ssh.data.Connection
 import com.rice.ssh.data.ConnectionGroup
 import com.rice.ssh.data.ConnectionType
+import com.rice.ssh.data.Identity
+import com.rice.ssh.ssh.DiscoveredSshHost
+import com.rice.ssh.ssh.LanDiscoveryManager
 import com.rice.ssh.ssh.SessionState
 import com.rice.ssh.ssh.TermSession
 import com.rice.ssh.ssh.ParsedConnectionUri
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -46,6 +51,106 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         .map { list -> list.associate { it.connectionId to it.lastConnected } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
+    private val lanDiscovery = LanDiscoveryManager(container.context)
+    /** SSH hosts discovered on the current local network. */
+    val lanHosts: StateFlow<List<DiscoveredSshHost>> = lanDiscovery.hosts
+    /** Whether local network discovery is actively scanning. */
+    val lanScanning: StateFlow<Boolean> = lanDiscovery.scanning
+
+    private val _settingsLoaded = MutableStateFlow(false)
+    /** True once persisted settings have emitted at least once. */
+    val settingsLoaded: StateFlow<Boolean> = _settingsLoaded
+
+    init {
+        viewModelScope.launch {
+            container.prefs.settings.first()
+            _settingsLoaded.value = true
+        }
+    }
+
+    /** Starts local network discovery. */
+    fun startLanDiscovery() = lanDiscovery.start()
+
+    /** Stops local network discovery and clears discovered hosts. */
+    fun stopLanDiscovery() = lanDiscovery.stop()
+
+    /** Restarts local network discovery to refresh advertisements. */
+    fun restartLanDiscovery() = lanDiscovery.restart()
+
+    /** Marks the local discovery introduction dialog as seen. */
+    fun markLanDiscoveryIntroSeen() {
+        viewModelScope.launch { container.prefs.setLanDiscoveryIntroSeen(true) }
+    }
+
+    /** Saves a discovered SSH host as a new connection if no matching saved host exists. */
+    fun saveDiscoveredHost(host: DiscoveredSshHost) {
+        viewModelScope.launch {
+            val existing = container.connectionRepo.all().firstOrNull {
+                it.type == ConnectionType.SSH &&
+                    it.address.equals(host.address, ignoreCase = true) &&
+                    it.port == host.port
+            }
+            if (existing == null) {
+                container.connectionRepo.save(
+                    Connection(
+                        nickname = host.displayName,
+                        address = host.address,
+                        port = host.port,
+                        type = ConnectionType.SSH,
+                    )
+                )
+            }
+        }
+    }
+
+    /**
+     * Saves a quick-connect target and invokes [onSaved] with the saved connection ID.
+     *
+     * Reuses an identity with the same username when available so a password entered on the
+     * resulting saved connection can be persisted; falls back to the transient quick session
+     * when saving fails.
+     */
+    fun saveQuickConnection(parsed: ParsedConnectionUri, onSaved: (String?) -> Unit) {
+        viewModelScope.launch {
+            try {
+                val username = parsed.username?.takeIf { it.isNotBlank() }
+                val existing = container.connectionRepo.all().firstOrNull { conn ->
+                    conn.type == parsed.type &&
+                        conn.address.equals(parsed.host, ignoreCase = true) &&
+                        conn.port == parsed.port &&
+                        (username == null || container.identityRepo.get(conn.identityId)?.username == username)
+                }
+                val saved = if (existing != null) {
+                    existing
+                } else {
+                    val identity = username?.let { name ->
+                        container.identityRepo.all().firstOrNull { it.username == name && it.nickname == name }
+                            ?: container.identityRepo.save(Identity(nickname = name, username = name))
+                    }
+                    val hostPart = if (parsed.host.contains(':')) "[${parsed.host}]" else parsed.host
+                    val label = when {
+                        username != null && parsed.port == 22 -> "$username@$hostPart"
+                        username != null -> "$username@$hostPart:${parsed.port}"
+                        parsed.port == 22 -> hostPart
+                        else -> "$hostPart:${parsed.port}"
+                    }
+                    container.connectionRepo.save(
+                        Connection(
+                            nickname = label,
+                            address = parsed.host,
+                            port = parsed.port,
+                            type = parsed.type,
+                            identityId = identity?.id,
+                        )
+                    )
+                }
+                onSaved(saved.id)
+            } catch (_: Throwable) {
+                onSaved(null)
+            }
+        }
+    }
+
 
     @OptIn(ExperimentalCoroutinesApi::class)
     /** Running sessions plus failed/unexpectedly disconnected sessions, excluding manual disconnects. */
@@ -70,19 +175,39 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    /** Parses `user@host:port` into an SSH URI model, returning null for malformed or URI-scheme input. */
+    /** Parses `user@host[:port]` into an SSH URI model, defaulting to port 22 when omitted. */
     fun parseQuickInput(input: String): ParsedConnectionUri? {
         val text = input.trim()
         if (text.isEmpty() || text.contains("://")) return null
         val at = text.lastIndexOf('@')
         if (at <= 0) return null
         val username = text.substring(0, at).trim()
-        val rest = text.substring(at + 1)
-        val colon = rest.lastIndexOf(':')
-        if (colon <= 0 || colon != rest.indexOf(':')) return null
-        val host = rest.substring(0, colon).trim()
-        val port = rest.substring(colon + 1).toIntOrNull() ?: return null
-        if (username.isEmpty() || host.isEmpty() || port !in 1..65535) return null
+        val rest = text.substring(at + 1).trim()
+        if (username.isEmpty() || rest.isEmpty()) return null
+        val host: String
+        val port: Int
+        if (rest.startsWith("[")) {
+            val end = rest.indexOf(']')
+            if (end <= 1) return null
+            host = rest.substring(1, end).trim()
+            val tail = rest.substring(end + 1)
+            port = if (tail.isEmpty()) {
+                ConnectionType.SSH.defaultPort
+            } else {
+                val digits = tail.removePrefix(":").takeIf { tail.startsWith(":") } ?: return null
+                digits.toIntOrNull() ?: return null
+            }
+        } else {
+            val colon = rest.lastIndexOf(':')
+            if (colon > 0 && rest.indexOf(':') == colon) {
+                host = rest.substring(0, colon).trim()
+                port = rest.substring(colon + 1).toIntOrNull() ?: return null
+            } else {
+                host = rest
+                port = ConnectionType.SSH.defaultPort
+            }
+        }
+        if (host.isEmpty() || port !in 1..65535) return null
         return ParsedConnectionUri(ConnectionType.SSH, host, port, username, null)
     }
 

@@ -26,11 +26,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowForward
@@ -46,17 +50,20 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -65,6 +72,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -72,6 +80,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -87,6 +96,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -97,6 +107,7 @@ import com.rice.ssh.data.AppSettings
 import com.rice.ssh.data.Connection
 import com.rice.ssh.data.ConnectionGroup
 import com.rice.ssh.data.ConnectionType
+import com.rice.ssh.ssh.DiscoveredSshHost
 import com.rice.ssh.ssh.ParsedConnectionUri
 import com.rice.ssh.ssh.SessionState
 import com.rice.ssh.ssh.TermSession
@@ -149,11 +160,15 @@ fun HomeScreen(
     val memberships by vm.memberships.collectAsState()
     val sessions by vm.sessions.collectAsState()
     val settings by vm.settings.collectAsState()
+    val settingsLoaded by vm.settingsLoaded.collectAsState()
+    val lanHosts by vm.lanHosts.collectAsState()
+    val lanScanning by vm.lanScanning.collectAsState()
     val lastConnected by vm.lastConnected.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
 
     var quickText by remember { mutableStateOf("") }
     var quickError by remember { mutableStateOf<String?>(null) }
+    var saveQuick by remember { mutableStateOf(false) }
     var quickExpanded by remember { mutableStateOf(true) }
     var overflowOpen by remember { mutableStateOf(false) }
     var sortMenuOpen by remember { mutableStateOf(false) }
@@ -162,15 +177,45 @@ fun HomeScreen(
     var terminateTarget by remember { mutableStateOf<TermSession?>(null) }
     var newGroupDialog by remember { mutableStateOf(false) }
     var editGroupTarget by remember { mutableStateOf<ConnectionGroup?>(null) }
+    var showLanIntro by remember { mutableStateOf(false) }
+    var connectDiscovered by remember { mutableStateOf<DiscoveredSshHost?>(null) }
     var groupDragOrder by remember { mutableStateOf<List<String>?>(null) }
     var draggingGroupId by remember { mutableStateOf<String?>(null) }
     var connectionDragging by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
+    LaunchedEffect(settingsLoaded, settings.lanDiscoveryEnabled) {
+        if (!settingsLoaded) return@LaunchedEffect
+        if (settings.lanDiscoveryEnabled) vm.startLanDiscovery() else vm.stopLanDiscovery()
+    }
+    DisposableEffect(Unit) {
+        onDispose { vm.stopLanDiscovery() }
+    }
+    LaunchedEffect(settingsLoaded, settings.lanDiscoveryEnabled, settings.lanDiscoveryIntroSeen) {
+        if (settingsLoaded && settings.lanDiscoveryEnabled && !settings.lanDiscoveryIntroSeen) showLanIntro = true
+    }
+
     fun submitQuick() {
         if (quickText.isBlank()) return
         val parsed = vm.parseQuickInput(quickText.trim())
-        if (parsed == null) quickError = context.getString(R.string.home_quick_placeholder) else onQuickConnect(parsed)
+        if (parsed == null) {
+            quickError = context.getString(R.string.home_quick_placeholder)
+        } else if (saveQuick) {
+            vm.saveQuickConnection(parsed) { id ->
+                if (id != null) onOpenTerminal(id) else onQuickConnect(parsed)
+            }
+        } else {
+            onQuickConnect(parsed)
+        }
+    }
+
+    val lanMatchedIds = remember(connections, lanHosts) {
+        connections.filter { conn -> conn.type == ConnectionType.SSH && lanHosts.any { it.matches(conn) } }
+            .map { it.id }
+            .toSet()
+    }
+    val discoveryHosts = remember(lanHosts, connections) {
+        lanHosts.filter { host -> connections.none { it.type == ConnectionType.SSH && host.matches(it) } }
     }
 
     val byGroup = remember(memberships) { memberships.groupBy({ it.second }, { it.first }) }
@@ -330,7 +375,7 @@ fun HomeScreen(
                                     onValueChange = { quickText = it; quickError = null },
                                     modifier = Modifier.fillMaxWidth(),
                                     singleLine = true,
-                                    placeholder = { Text("user@host:port") },
+                                    placeholder = { Text(stringResource(R.string.home_quick_placeholder)) },
                                     isError = quickError != null,
                                     shape = MaterialTheme.shapes.medium,
                                     textStyle = MaterialTheme.typography.bodyLarge,
@@ -356,7 +401,20 @@ fun HomeScreen(
                                         modifier = Modifier.padding(top = 6.dp, start = 4.dp),
                                     )
                                 }
-                                Spacer(Modifier.height(12.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .clickable { saveQuick = !saveQuick }
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(checked = saveQuick, onCheckedChange = null)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        stringResource(R.string.home_quick_save),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
+                                Spacer(Modifier.height(8.dp))
                                 Button(
                                     onClick = { submitQuick() },
                                     enabled = quickText.isNotBlank(),
@@ -373,6 +431,22 @@ fun HomeScreen(
                 }
             }
 
+
+            if (settings.lanDiscoveryEnabled) {
+                item(key = "lan-discovery") {
+                    LanDiscoverySection(
+                        hosts = discoveryHosts,
+                        scanning = lanScanning,
+                        onRefresh = { vm.restartLanDiscovery() },
+                        onInfo = { showLanIntro = true },
+                        onConnect = { connectDiscovered = it },
+                        onSave = {
+                            vm.saveDiscoveredHost(it)
+                            Toast.makeText(context, R.string.home_lan_saved, Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                }
+            }
 
             if (sessions.isNotEmpty()) {
                 item(key = "sessions-header") {
@@ -526,6 +600,7 @@ fun HomeScreen(
                                     Spacer(Modifier.height(12.dp))
                                     HostGroupCard(
                                         connections = items,
+                                        lanActiveIds = lanMatchedIds,
                                         onConnect = { onOpenTerminal(it.id) },
                                         onEdit = { onEditConnection(it.id) },
                                         onForwards = { onOpenPortForwards(it.id) },
@@ -559,6 +634,7 @@ fun HomeScreen(
                                     Spacer(Modifier.height(12.dp))
                                     HostGroupCard(
                                         connections = sortedUngrouped,
+                                        lanActiveIds = lanMatchedIds,
                                         onConnect = { onOpenTerminal(it.id) },
                                         onEdit = { onEditConnection(it.id) },
                                         onForwards = { onOpenPortForwards(it.id) },
@@ -575,6 +651,7 @@ fun HomeScreen(
                             Box(Modifier.animateItem()) {
                                 HostGroupCard(
                                     connections = sortedUngrouped,
+                                    lanActiveIds = lanMatchedIds,
                                     onConnect = { onOpenTerminal(it.id) },
                                     onEdit = { onEditConnection(it.id) },
                                     onForwards = { onOpenPortForwards(it.id) },
@@ -659,6 +736,44 @@ fun HomeScreen(
         ) {
             TextInput(stringResource(R.string.home_group_name), name, { name = it }, hint = stringResource(R.string.home_group_name_hint))
         }
+    }
+
+    connectDiscovered?.let { host ->
+        var username by remember(host) { mutableStateOf("root") }
+        RiceDialog(
+            icon = Icons.Default.Dns,
+            title = stringResource(R.string.home_lan_connect_title),
+            onDismissRequest = { connectDiscovered = null },
+            confirmButton = {
+                TextButton(
+                    enabled = username.isNotBlank(),
+                    onClick = {
+                        val user = username.trim()
+                        connectDiscovered = null
+                        onQuickConnect(ParsedConnectionUri(ConnectionType.SSH, host.address, host.port, user, null))
+                    },
+                ) { Text(stringResource(R.string.common_connect)) }
+            },
+            dismissButton = { TextButton(onClick = { connectDiscovered = null }) { Text(stringResource(R.string.common_cancel)) } },
+        ) {
+            Text(host.displayName, style = MaterialTheme.typography.titleMedium)
+            Text(
+                host.endpoint,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            TextInput(stringResource(R.string.common_username), username, { username = it })
+        }
+    }
+
+    if (showLanIntro) {
+        LanDiscoveryIntroDialog(
+            onDismiss = {
+                showLanIntro = false
+                vm.markLanDiscoveryIntroSeen()
+            },
+        )
     }
 }
 
@@ -755,6 +870,7 @@ private fun GroupHeader(
 /** Card container grouping the host rows and actions for a single group or ungrouped section. */
 private fun HostGroupCard(
     connections: List<Connection>,
+    lanActiveIds: Set<String>,
     onConnect: (Connection) -> Unit,
     onEdit: (Connection) -> Unit,
     onForwards: (Connection) -> Unit,
@@ -822,6 +938,7 @@ private fun HostGroupCard(
                 ) {
                     ConnectionRow(
                         conn = conn,
+                        lanActive = conn.id in lanActiveIds,
                         onClick = { onConnect(conn) },
                         onEdit = { onEdit(conn) },
                         onForwards = { onForwards(conn) },
@@ -852,6 +969,7 @@ private fun HostGroupCard(
 /** Row displaying one saved connection with protocol icon, title, subtitle, and overflow menu. */
 private fun ConnectionRow(
     conn: Connection,
+    lanActive: Boolean,
     onClick: () -> Unit,
     onEdit: () -> Unit,
     onForwards: () -> Unit,
@@ -881,13 +999,30 @@ private fun ConnectionRow(
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                conn.displayName,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                fontWeight = FontWeight.Medium,
-                style = MaterialTheme.typography.bodyLarge,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    conn.displayName,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = FontWeight.Medium,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                if (lanActive) {
+                    Spacer(Modifier.width(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = Color(0xFFDDF3E4),
+                    ) {
+                        Text(
+                            stringResource(R.string.home_lan_active),
+                            color = Color(0xFF1B7F3B),
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
             val detail = when (conn.type) {
                 ConnectionType.LOCAL -> stringResource(R.string.type_local_device)
                 ConnectionType.SSH -> "${conn.address}:${conn.port}"
@@ -1031,6 +1166,256 @@ private fun SessionRow(
             }
             IconButton(onClick = onRemove) {
                 Icon(Icons.Default.Close, contentDescription = stringResource(R.string.common_close), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+/** Card listing SSH servers discovered on the local network via mDNS. */
+private fun LanDiscoverySection(
+    hosts: List<DiscoveredSshHost>,
+    scanning: Boolean,
+    onRefresh: () -> Unit,
+    onInfo: () -> Unit,
+    onConnect: (DiscoveredSshHost) -> Unit,
+    onSave: (DiscoveredSshHost) -> Unit,
+) {
+    RiceCard(
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TonalIcon(Icons.Default.Wifi, size = 40)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    stringResource(R.string.home_lan_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                if (scanning) {
+                    Text(
+                        stringResource(R.string.home_lan_scanning),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            IconButton(onClick = onInfo) {
+                Icon(
+                    Icons.Default.Info,
+                    contentDescription = stringResource(R.string.home_lan_info),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onRefresh) {
+                Icon(
+                    Icons.Default.Refresh,
+                    contentDescription = stringResource(R.string.home_lan_refresh),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (hosts.isEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (scanning) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                }
+                Text(
+                    stringResource(if (scanning) R.string.home_lan_searching else R.string.home_lan_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            LazyRow(
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(hosts, key = { "${it.serviceName}|${it.address}|${it.port}" }) { host ->
+                    LanDiscoveryHostCard(
+                        host = host,
+                        onConnect = { onConnect(host) },
+                        onSave = { onSave(host) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+/** Compact carousel card for one discovered SSH server. */
+private fun LanDiscoveryHostCard(
+    host: DiscoveredSshHost,
+    onConnect: () -> Unit,
+    onSave: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.width(232.dp),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Text(
+                host.displayName,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                host.endpoint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(
+                    onClick = onConnect,
+                    modifier = Modifier.weight(1f).height(36.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.common_connect),
+                        maxLines = 1,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onSave,
+                    modifier = Modifier.height(36.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.common_save),
+                        maxLines = 1,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+/** JuiceSSH-style explanation dialog for local network discovery. */
+private fun LanDiscoveryIntroDialog(onDismiss: () -> Unit) {
+    RiceDialog(
+        icon = Icons.Default.Wifi,
+        title = stringResource(R.string.home_lan_intro_title),
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.home_lan_intro_got_it))
+            }
+        },
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        ) {
+            Text(
+                stringResource(R.string.home_lan_intro_summary),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Default.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            stringResource(R.string.home_lan_intro_how_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        stringResource(R.string.home_lan_intro_how_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Default.Wifi,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            stringResource(R.string.home_lan_intro_req_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        stringResource(R.string.home_lan_intro_req_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                stringResource(R.string.home_lan_intro_avahi_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Medium,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                stringResource(R.string.home_lan_intro_avahi_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            ) {
+                Text(
+                    "sudo cp /usr/share/doc/avahi-daemon/examples/ssh.service /etc/avahi/services/\n" +
+                        "sudo systemctl restart avahi-daemon",
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(10.dp),
+                )
             }
         }
     }

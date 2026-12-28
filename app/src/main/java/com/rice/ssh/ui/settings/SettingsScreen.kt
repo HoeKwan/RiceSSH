@@ -193,6 +193,8 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     fun setBlockScreenshots(enabled: Boolean) = update { container.prefs.setBlockScreenshots(enabled) }
     /** Persists whether terminal input avoids the password input type that triggers secure keyboards. */
     fun setDisableSecureKeyboard(enabled: Boolean) = update { container.prefs.setDisableSecureKeyboard(enabled) }
+    /** Persists whether local mDNS SSH discovery is enabled. */
+    fun setLanDiscoveryEnabled(enabled: Boolean) = update { container.prefs.setLanDiscoveryEnabled(enabled) }
 
     /**
      * Queries GitHub Releases for a newer build and either shows the update dialog or a toast.
@@ -440,6 +442,12 @@ fun SettingsScreen(
             }
 
             SettingsSection(stringResource(R.string.settings_section_ssh), Icons.Default.Key) {
+                SwitchRow(
+                    stringResource(R.string.settings_lan_discovery),
+                    s.lanDiscoveryEnabled,
+                    stringResource(R.string.settings_lan_discovery_desc),
+                ) { vm.setLanDiscoveryEnabled(it) }
+                RowDivider()
                 SwitchRow(stringResource(R.string.settings_agent_forwarding), s.agentForwarding, stringResource(R.string.settings_agent_forwarding_desc)) { vm.setAgentForwarding(it) }
                 RowDivider()
                 ValueRow(stringResource(R.string.settings_mosh_command), s.moshServerCommand) { moshInput = s.moshServerCommand }
