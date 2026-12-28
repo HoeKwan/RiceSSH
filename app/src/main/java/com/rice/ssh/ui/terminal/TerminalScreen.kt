@@ -48,7 +48,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BrightnessHigh
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -105,6 +104,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -123,10 +123,12 @@ import androidx.lifecycle.viewModelScope
 import com.rice.ssh.AppContainer
 import com.rice.ssh.R
 import com.rice.ssh.RiceApp
+import com.rice.ssh.data.CommandCatalog
+import com.rice.ssh.data.CommandEntry
 import com.rice.ssh.data.Connection
 import com.rice.ssh.data.ConnectionType
 import com.rice.ssh.data.ForwardMode
-import com.rice.ssh.data.Snippet
+import com.rice.ssh.data.CUSTOM_COMMAND_CATEGORY_ID
 import com.rice.ssh.data.AppSettings
 import com.rice.ssh.data.SecretEdit
 import com.rice.ssh.data.sync.WebDavException
@@ -226,8 +228,8 @@ class TerminalViewModel(private val container: AppContainer, private val arg: St
         private set
     /** Active authentication prompt awaiting user input. */
     var prompt by mutableStateOf<PromptRequest?>(null)
-    /** Scripts available from the terminal menu. */
-    var snippets by mutableStateOf<List<Snippet>>(emptyList())
+    /** Enabled command and script entries available from the terminal menu. */
+    var commandEntries by mutableStateOf<List<CommandEntry>>(emptyList())
 
     /** Main-thread handler used to marshal blocking prompter callbacks. */
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -241,7 +243,6 @@ class TerminalViewModel(private val container: AppContainer, private val arg: St
     fun ensureStarted() {
         if (started) return
         started = true
-        viewModelScope.launch { snippets = container.snippetRepo.all() }
         when {
             arg.startsWith("session:") -> {
                 val s = container.sessionManager.find(arg.removePrefix("session:"))
@@ -518,28 +519,39 @@ class TerminalViewModel(private val container: AppContainer, private val arg: St
         viewModelScope.launch { startSession(conn, lastCredentials) }
     }
 
-    /** Reloads scripts from the repository. */
-    fun refreshSnippets() {
-        viewModelScope.launch { snippets = container.snippetRepo.all() }
-    }
-
-    /** Saves a new script created from the terminal menu and refreshes the list. */
-    fun createSnippet(name: String, content: String, onDone: () -> Unit = {}) {
+    /**
+     * Reloads enabled built-in and custom commands filtered for the active connection.
+     *
+     * Categories disabled in preferences are excluded, and only categories explicitly assigned to the
+     * active connection are available. Connections with no assigned categories receive an empty
+     * command list so the terminal menu shows that no commands or scripts are assigned.
+     */
+    fun refreshCommands() {
         viewModelScope.launch {
-            container.snippetRepo.save(Snippet(name = name.trim(), content = content))
-            snippets = container.snippetRepo.all()
-            onDone()
+            val custom = container.snippetRepo.all()
+            val settings = container.prefs.current()
+            val assigned = session?.connection?.snippetCategories.orEmpty()
+            val customEntries = custom.map { snippet ->
+                CommandEntry(
+                    id = snippet.id,
+                    name = snippet.name,
+                    content = snippet.content,
+                    categoryId = snippet.categoryId.ifBlank { CUSTOM_COMMAND_CATEGORY_ID },
+                    builtIn = false,
+                )
+            }
+            commandEntries = (CommandCatalog.builtInEntries() + customEntries).filter { entry ->
+                entry.categoryId !in settings.disabledCommandCategories &&
+                    entry.categoryId in assigned
+            }
         }
     }
 
-    /** Sends a script to the session with normalized line endings and records its use count. */
-    fun runSnippet(snippet: Snippet) {
+    /** Sends a command or script body to the session with normalized line endings. */
+    fun runCommand(entry: CommandEntry) {
         val s = session ?: return
-        viewModelScope.launch {
-            container.snippetRepo.recordUse(snippet.id)
-            val payload = if (snippet.content.endsWith("\n")) snippet.content else snippet.content + "\n"
-            s.transport.write(payload.replace("\r\n", "\n").replace("\n", "\r").toByteArray(Charsets.UTF_8))
-        }
+        val payload = if (entry.content.endsWith("\n")) entry.content else entry.content + "\n"
+        s.transport.write(payload.replace("\r\n", "\n").replace("\n", "\r").toByteArray(Charsets.UTF_8))
     }
 
     }
@@ -551,14 +563,15 @@ class TerminalViewModel(private val container: AppContainer, private val arg: St
  * the configurable extra-key bar, automatic per-connection port forwards, keep-screen-on and
  * volume/pinch font adjustments, hardware back handling, host-key/password/authentication
  * dialogs, leave options (run in background, disconnect, close), and a long-press menu for
- * copying/selecting/saving/sharing the transcript, pasting, running scripts, clearing the
- * screen, and creating scripts. Text selection opens a dialog scrolled to the bottom with
- * a Close button.
+ * copying/selecting/saving/sharing the transcript, pasting, running commands and scripts, and
+ * clearing the screen. Text selection opens a dialog scrolled to the bottom with a Close button.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun TerminalScreen(arg: String, onExit: () -> Unit) {
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val chinese = remember(configuration) { configuration.locales[0].language.startsWith("zh") }
     val container = (context.applicationContext as RiceApp).container
     val vm = containerViewModel(key = "terminal-$arg") { TerminalViewModel(it, arg) }
     val scope = rememberCoroutineScope()
@@ -577,7 +590,6 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
     var latchTick by remember { mutableIntStateOf(0) }
     var menuOpen by remember { mutableStateOf(false) }
     var snippetsOpen by remember { mutableStateOf(false) }
-    var createSnippetOpen by remember { mutableStateOf(false) }
     var exitDialog by remember { mutableStateOf(false) }
     var selectionText by remember { mutableStateOf<String?>(null) }
     var selecting by remember { mutableStateOf(false) }
@@ -779,7 +791,7 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
                                 terminalView = tv
                                 tv.onLatchChanged = { latchTick++ }
                                 tv.onInput = { bytes -> s.transport.write(bytes) }
-                                tv.onLongPress = { menuOpen = true; vm.refreshSnippets() }
+                                tv.onLongPress = { menuOpen = true; vm.refreshCommands() }
                                 tv.onSingleTap = { if (imeVisible) keyBarVisible = !keyBarVisible }
                                 tv.onSelectionChanged = { active, phase ->
                                     selecting = active
@@ -1035,12 +1047,7 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
                     }
                 } else {
                     MenuAction(stringResource(R.string.common_return), icon = Icons.AutoMirrored.Filled.ArrowBack) { snippetsOpen = false }
-                    MenuAction(stringResource(R.string.term_create_snippet_ellipsis), icon = Icons.Default.Add) {
-                        snippetsOpen = false
-                        menuOpen = false
-                        createSnippetOpen = true
-                    }
-                    if (vm.snippets.isEmpty()) {
+                    if (vm.commandEntries.isEmpty()) {
                         Text(
                             stringResource(R.string.sn_empty),
                             style = MaterialTheme.typography.bodyMedium,
@@ -1048,25 +1055,35 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
                         )
                     }
-                    vm.snippets.forEach { snippet ->
-                        Row(
-                            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable {
-                                vm.runSnippet(snippet)
-                                snippetsOpen = false
-                                menuOpen = false
-                            }.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(snippet.name.ifBlank { stringResource(R.string.sn_unnamed) }, fontWeight = FontWeight.Medium)
-                                Text(
-                                    snippet.content,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                )
+                    vm.commandEntries.groupBy { it.categoryId }.forEach { (categoryId, entries) ->
+                        Text(
+                            CommandCatalog.categoryName(categoryId, chinese),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 4.dp),
+                        )
+                        entries.forEach { entry ->
+                            Row(
+                                Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable {
+                                    vm.runCommand(entry)
+                                    snippetsOpen = false
+                                    menuOpen = false
+                                }.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        entry.displayName.ifBlank { stringResource(R.string.sn_unnamed) },
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Text(
+                                        entry.content,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
-                            Text(stringResource(R.string.sn_uses, snippet.useCount), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -1117,28 +1134,8 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
             }
         }
     }
-
-
-    if (createSnippetOpen) {
-        var name by remember { mutableStateOf("") }
-        var content by remember { mutableStateOf("") }
-        RiceDialog(
-            icon = Icons.Default.TextSnippet,
-            title = stringResource(R.string.term_create_snippet),
-            onDismissRequest = { createSnippetOpen = false },
-            confirmButton = {
-                TextButton(enabled = content.isNotBlank(), onClick = {
-                    vm.createSnippet(name, content)
-                    createSnippetOpen = false
-                }) { Text(stringResource(R.string.common_save)) }
-            },
-            dismissButton = { TextButton(onClick = { createSnippetOpen = false }) { Text(stringResource(R.string.common_cancel)) } },
-        ) {
-            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(stringResource(R.string.common_name)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = content, onValueChange = { content = it }, label = { Text(stringResource(R.string.sn_content)) }, maxLines = 6, modifier = Modifier.fillMaxWidth())
-        }
-    }
 }
+
 
 @Composable
 /** Clickable row inside the terminal menu dialog with optional icon and tint. */

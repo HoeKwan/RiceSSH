@@ -49,17 +49,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rice.ssh.AppContainer
 import com.rice.ssh.data.BackspaceMode
+import com.rice.ssh.data.CUSTOM_COMMAND_CATEGORY_ID
+import com.rice.ssh.data.CommandCatalog
+import com.rice.ssh.data.CommandEntry
 import com.rice.ssh.data.Connection
 import com.rice.ssh.data.ConnectionGroup
 import com.rice.ssh.data.ConnectionType
 import com.rice.ssh.data.Identity
-import com.rice.ssh.data.Snippet
 import com.rice.ssh.ui.common.ConfirmDialog
 import com.rice.ssh.ui.common.FieldLabel
 import com.rice.ssh.ui.common.FormSection
@@ -104,13 +107,15 @@ class ConnectionEditViewModel(private val container: AppContainer, private val c
     var backspaceMode by mutableStateOf(BackspaceMode.DEFAULT)
     /** IDs of groups containing this connection. */
     var selectedGroups by mutableStateOf(setOf<String>())
+    /** Category identifiers assigned to this connection for the terminal command menu. */
+    var snippetCategories by mutableStateOf<Set<String>>(emptySet())
 
     /** Identities selectable for authentication. */
     var identities by mutableStateOf<List<Identity>>(emptyList())
     /** Connections selectable as jump hosts or duplicates. */
     var allConnections by mutableStateOf<List<Connection>>(emptyList())
-    /** Scripts selectable to run after connect. */
-    var snippets by mutableStateOf<List<Snippet>>(emptyList())
+    /** Built-in and custom commands selectable to run after connect. */
+    var commandEntries by mutableStateOf<List<CommandEntry>>(emptyList())
     /** Groups selectable for membership. */
     var groups by mutableStateOf<List<ConnectionGroup>>(emptyList())
     /** Validation or persistence error shown as a toast. */
@@ -124,7 +129,16 @@ class ConnectionEditViewModel(private val container: AppContainer, private val c
         loaded = true
         viewModelScope.launch {
             identities = container.identityRepo.all()
-            snippets = container.snippetRepo.all()
+            val customSnippets = container.snippetRepo.all().map { snippet ->
+                CommandEntry(
+                    id = snippet.id,
+                    name = snippet.name,
+                    content = snippet.content,
+                    categoryId = snippet.categoryId.ifBlank { CUSTOM_COMMAND_CATEGORY_ID },
+                    builtIn = false,
+                )
+            }
+            commandEntries = CommandCatalog.builtInEntries() + customSnippets
             groups = container.connectionRepo.allGroups()
             allConnections = container.connectionRepo.all()
             if (connectionId != null) {
@@ -141,6 +155,7 @@ class ConnectionEditViewModel(private val container: AppContainer, private val c
                     moshCommand = conn.moshCommand ?: ""
                     backspaceMode = conn.backspaceMode
                     selectedGroups = container.connectionRepo.groupIdsFor(conn.id).toSet()
+                    snippetCategories = conn.snippetCategories
                 }
             }
         }
@@ -191,6 +206,7 @@ class ConnectionEditViewModel(private val container: AppContainer, private val c
             snippetId = snippetId,
             moshCommand = if (t == ConnectionType.MOSH) moshCommand.trim().takeIf { it.isNotBlank() } else null,
             backspaceMode = backspaceMode,
+            snippetCategories = snippetCategories,
         )
         viewModelScope.launch {
             try {
@@ -234,6 +250,8 @@ fun ConnectionEditScreen(connectionId: String?, onBack: () -> Unit, onSaved: () 
     var identityMenu by remember { mutableStateOf(false) }
     var viaMenu by remember { mutableStateOf(false) }
     var snippetMenu by remember { mutableStateOf(false) }
+    val configuration = LocalConfiguration.current
+    val chinese = remember(configuration) { configuration.locales[0].language.startsWith("zh") }
 
     Scaffold(
         topBar = {
@@ -342,15 +360,45 @@ fun ConnectionEditScreen(connectionId: String?, onBack: () -> Unit, onSaved: () 
                 Box {
                     SelectField(
                         label = stringResource(R.string.conn_startup_snippet),
-                        value = vm.snippets.firstOrNull { it.id == vm.snippetId }?.let { it.name.ifBlank { it.content } },
+                        value = vm.commandEntries.firstOrNull { it.id == vm.snippetId }?.displayName,
                         placeholder = stringResource(R.string.conn_none),
                         onClick = { snippetMenu = true },
                     )
                     DropdownMenu(expanded = snippetMenu, onDismissRequest = { snippetMenu = false }) {
                         DropdownMenuItem(text = { Text(stringResource(R.string.conn_none)) }, onClick = { vm.snippetId = null; snippetMenu = false })
-                        vm.snippets.forEach { snippet ->
-                            DropdownMenuItem(text = { Text(snippet.name.ifBlank { snippet.content }) }, onClick = { vm.snippetId = snippet.id; snippetMenu = false })
+                        vm.commandEntries.forEach { entry ->
+                            DropdownMenuItem(
+                                text = { Text(entry.displayName) },
+                                onClick = { vm.snippetId = entry.id; snippetMenu = false },
+                            )
                         }
+                    }
+                }
+                FieldLabel(stringResource(R.string.conn_command_categories))
+                Text(
+                    stringResource(R.string.conn_command_categories_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 2.dp, bottom = 4.dp),
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = vm.snippetCategories.isEmpty(),
+                        onClick = { vm.snippetCategories = emptySet() },
+                        label = { Text(stringResource(R.string.conn_none)) },
+                    )
+                    CommandCatalog.categories.forEach { category ->
+                        FilterChip(
+                            selected = category.id in vm.snippetCategories,
+                            onClick = {
+                                vm.snippetCategories = if (category.id in vm.snippetCategories) {
+                                    vm.snippetCategories - category.id
+                                } else {
+                                    vm.snippetCategories + category.id
+                                }
+                            },
+                            label = { Text(CommandCatalog.categoryName(category.id, chinese)) },
+                        )
                     }
                 }
                 if (vm.type != ConnectionType.LOCAL) {

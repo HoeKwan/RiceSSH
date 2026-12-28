@@ -47,8 +47,8 @@ import com.rice.ssh.ssh.ParsedConnectionUri
 import com.rice.ssh.ssh.parseConnectionUri
 import com.rice.ssh.ui.home.ConnectionEditScreen
 import com.rice.ssh.ui.forwards.PortForwardEditScreen
-import com.rice.ssh.ui.snippets.SnippetEditScreen
-import com.rice.ssh.ui.snippets.SnippetListScreen
+import com.rice.ssh.ui.snippets.CommandEditScreen
+import com.rice.ssh.ui.snippets.CommandListScreen
 import com.rice.ssh.ui.forwards.PortForwardsScreen
 import com.rice.ssh.ui.home.HomeScreen
 import com.rice.ssh.ui.security.KnownHostsScreen
@@ -369,17 +369,17 @@ private fun RiceNavHost(
             PortForwardEditScreen(forwardId = entry.arguments?.getString("id"), onBack = { nav.popBackStack() }, onSaved = { nav.popBackStack() })
         }
         composable("snippets") {
-            SnippetListScreen(
+            CommandListScreen(
                 onBack = { nav.popBackStack() },
                 onEdit = { id -> go("snippet/edit/$id") },
                 onNew = { go("snippet/new") },
             )
         }
         composable("snippet/new") {
-            SnippetEditScreen(snippetId = null, onBack = { nav.popBackStack() }, onSaved = { nav.popBackStack() })
+            CommandEditScreen(snippetId = null, onBack = { nav.popBackStack() }, onSaved = { nav.popBackStack() })
         }
         composable("snippet/edit/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
-            SnippetEditScreen(snippetId = entry.arguments?.getString("id"), onBack = { nav.popBackStack() }, onSaved = { nav.popBackStack() })
+            CommandEditScreen(snippetId = entry.arguments?.getString("id"), onBack = { nav.popBackStack() }, onSaved = { nav.popBackStack() })
         }
         composable("settings") {
             SettingsScreen(

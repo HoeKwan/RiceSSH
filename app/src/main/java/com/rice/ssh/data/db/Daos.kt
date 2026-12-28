@@ -150,15 +150,15 @@ interface SshKeyDao {
 }
 
 /**
- * Room data-access object for command-script rows.
+ * Room data-access object for user-created command and script rows.
  *
- * Provides CRUD operations, atomic usage-count increments, and a bulk clear used when replacing
- * scripts from sync or user action.
+ * Provides CRUD operations and a bulk clear used when replacing custom entries from sync or user
+ * action. Usage counters are intentionally no longer stored or updated.
  */
 @Dao
 interface SnippetDao {
     @Query("SELECT * FROM snippets ORDER BY name COLLATE NOCASE, content COLLATE NOCASE")
-    /** Observes scripts sorted case-insensitively by name and content. */
+    /** Observes custom commands sorted case-insensitively by name and content. */
     fun observeAll(): Flow<List<SnippetEntity>>
 
     @Query("SELECT * FROM snippets ORDER BY name COLLATE NOCASE, content COLLATE NOCASE")
@@ -173,12 +173,8 @@ interface SnippetDao {
     @Query("DELETE FROM snippets WHERE id = :id")
     suspend fun deleteById(id: String)
 
-    @Query("UPDATE snippets SET useCount = useCount + 1 WHERE id = :id")
-    /** Atomically increments the stored usage count of one script. */
-    suspend fun incrementUse(id: String)
-
     @Query("DELETE FROM snippets")
-    /** Deletes all script rows in one statement. */
+    /** Deletes all custom command rows in one statement. */
     suspend fun clear()
 }
 

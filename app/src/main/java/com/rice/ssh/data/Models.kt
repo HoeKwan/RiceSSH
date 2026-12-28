@@ -79,6 +79,8 @@ enum class ForwardMode(val storage: Int) {
  * @property modified Last modification time in epoch milliseconds for sync merging.
  * @property created Creation time in epoch milliseconds for recently-added sorting.
  * @property sortOrder Custom display position for manual drag sorting.
+ * @property snippetCategories Category identifiers assigned to this connection for the terminal
+ *   command and script menu. An empty set means no categories are assigned and the menu is empty.
  */
 data class Connection(
     val id: String = UUID.randomUUID().toString(),
@@ -94,6 +96,7 @@ data class Connection(
     val modified: Long = 0L,
     val created: Long = 0L,
     val sortOrder: Int = 0,
+    val snippetCategories: Set<String> = emptySet(),
 ) {
     /** Returns the nickname, then address, then a transport-specific fallback for display. */
     val displayName: String
@@ -194,19 +197,23 @@ data class SshKey(
 ) {}
 
 /**
- * Reusable command script that can be run from a terminal session.
+ * User-created reusable command or script.
+ *
+ * Built-in catalog entries live in [CommandCatalog] and are not stored in the database. Custom
+ * snippets always belong to a category so the library can group, filter, and enable/disable them
+ * consistently with built-in entries.
  *
  * @property id Stable UUID primary key.
- * @property name User-visible script name.
+ * @property name User-visible command or script name.
  * @property content Shell text inserted or executed in a session.
- * @property useCount Number of times the script has been inserted.
+ * @property categoryId Identifier of the owning category.
  * @property modified Last modification time in epoch milliseconds.
  */
 data class Snippet(
     val id: String = UUID.randomUUID().toString(),
     val name: String = "",
     val content: String = "",
-    val useCount: Int = 0,
+    val categoryId: String = CUSTOM_COMMAND_CATEGORY_ID,
     val modified: Long = 0L,
 ) {
     /** Returns the name, or the script body when the name is blank. */
@@ -267,3 +274,18 @@ data class ConnectionCounter(
     val count: Int = 0,
     val lastConnected: Long = 0L,
 )
+
+/** Encodes category identifiers into the comma-separated form stored on connection rows. */
+fun encodeCommandCategoryIds(ids: Set<String>): String = ids
+    .map { it.trim() }
+    .filter { it.isNotEmpty() }
+    .distinct()
+    .sorted()
+    .joinToString(",")
+
+/** Decodes comma-separated connection category identifiers, ignoring blank entries. */
+fun decodeCommandCategoryIds(value: String): Set<String> = value
+    .split(',')
+    .map { it.trim() }
+    .filter { it.isNotEmpty() }
+    .toSet()

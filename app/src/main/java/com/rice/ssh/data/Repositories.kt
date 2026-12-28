@@ -298,6 +298,7 @@ private fun ConnectionEntity.toModel() = Connection(
     created = created,
     sortOrder = sortOrder,
     modified = modified,
+    snippetCategories = decodeCommandCategoryIds(snippetCategories),
 )
 
 /** Converts a connection model into its Room row representation. */
@@ -315,6 +316,7 @@ private fun Connection.toEntity() = ConnectionEntity(
     modified = modified,
     created = created,
     sortOrder = sortOrder,
+    snippetCategories = encodeCommandCategoryIds(snippetCategories),
 )
 
 /**
@@ -574,54 +576,63 @@ private fun SshKey.toEntity() = SshKeyEntity(
 /**
  * Repository for reusable command scripts.
  *
- * Saves stamp the modification time and deletes create sync tombstones. Usage counts are
- * incremented independently so running a script does not reorder or resync its content.
+ * Saves stamp the modification time and deletes create sync tombstones. Usage counts are no
+ * longer tracked; built-in catalog entries are resolved on demand without database rows.
  */
 class SnippetRepository(private val db: RiceDatabase) {
     private val dao: SnippetDao = db.snippetDao()
     private val deletedDao: DeletedItemDao = db.deletedItemDao()
 
-    /** Live stream of scripts ordered by name and content. */
+    /** Live stream of custom commands ordered by name and content. */
     val snippets: Flow<List<Snippet>> = dao.observeAll().map { list -> list.map { it.toModel() } }
 
-    /** Returns all scripts as a one-shot list. */
+    /** Returns all custom commands as a one-shot list. */
     suspend fun all(): List<Snippet> = dao.getAll().map { it.toModel() }
-    /** Looks up a script by ID. */
+
+    /** Looks up a custom command by ID. Built-in IDs are not stored in the database. */
     suspend fun get(id: String?): Snippet? = id?.let { dao.getById(it)?.toModel() }
 
-    /** Inserts or updates a script and stamps its modification time. */
+    /**
+     * Resolves the executable content for a startup command reference.
+     *
+     * Custom snippets are looked up in Room first; built-in entries fall back to [CommandCatalog]
+     * so a connection can reference either source with the same `snippetId` field.
+     */
+    suspend fun resolveContent(id: String?): String? {
+        if (id.isNullOrBlank()) return null
+        return dao.getById(id)?.content ?: CommandCatalog.builtInContent(id)
+    }
+
+    /** Inserts or updates a custom command and stamps its modification time. */
     suspend fun save(snippet: Snippet): Snippet {
         val updated = snippet.copy(modified = stamp())
         dao.upsert(updated.toEntity())
         return updated
     }
 
-    /** Deletes a script and records a sync tombstone. */
+    /** Deletes a custom command and records a sync tombstone. */
     suspend fun delete(id: String) {
         dao.deleteById(id)
         deletedDao.upsert(DeletedItemEntity(id, COL_SNIPPETS, stamp()))
     }
 
-    /** Deletes every script while recording an individual tombstone for each item. */
+    /** Deletes every custom command while recording an individual tombstone for each item. */
     suspend fun clear() {
         dao.getAll().forEach { delete(it.id) }
     }
 
-    /** Increments the stored usage counter of a script by one. */
-    suspend fun recordUse(id: String) = dao.incrementUse(id)
-
-    /** Writes a raw script row during sync without changing its timestamp. */
+    /** Writes a raw command row during sync without changing its timestamp. */
     suspend fun upsertRaw(entity: SnippetEntity) = dao.upsert(entity)
-    /** Deletes a raw script row during sync without writing a tombstone. */
+    /** Deletes a raw command row during sync without writing a tombstone. */
     suspend fun deleteRaw(id: String) = dao.deleteById(id)
-    /** Returns raw script rows for sync encoding. */
+    /** Returns raw command rows for sync encoding. */
     suspend fun rawAll(): List<SnippetEntity> = dao.getAll()
 }
 
-/** Converts a Room script row into the domain model. */
-private fun SnippetEntity.toModel() = Snippet(id, name, content, useCount, modified)
-/** Converts a script model into its Room row representation. */
-private fun Snippet.toEntity() = SnippetEntity(id, name, content, useCount, modified)
+/** Converts a Room command row into the domain model. */
+private fun SnippetEntity.toModel() = Snippet(id, name, content, categoryId, modified)
+/** Converts a command model into its Room row representation. */
+private fun Snippet.toEntity() = SnippetEntity(id, name, content, categoryId, modified)
 
 /**
  * Repository for SSH port-forward rules.

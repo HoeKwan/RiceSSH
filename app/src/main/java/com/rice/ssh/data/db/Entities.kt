@@ -22,6 +22,7 @@ import androidx.room.PrimaryKey
  * @property modified Last modification timestamp for sync.
  * @property created Creation timestamp used for recently-added sorting.
  * @property sortOrder User-defined position used for custom sorting.
+ * @property snippetCategories Comma-separated category identifiers assigned to the connection.
  */
 @Entity(tableName = "connections")
 data class ConnectionEntity(
@@ -38,6 +39,7 @@ data class ConnectionEntity(
     val modified: Long,
     val created: Long = 0L,
     val sortOrder: Int = 0,
+    val snippetCategories: String = "",
 )
 
 /**
@@ -133,12 +135,15 @@ data class SshKeyEntity(
 )
 
 /**
- * Room persistence model for a reusable command script.
+ * Room persistence model for a user-created reusable command or script.
+ *
+ * Built-in commands live in [com.rice.ssh.data.CommandCatalog]; this table only stores custom
+ * entries. The legacy usage counter was removed because usage statistics are no longer tracked.
  *
  * @property id Stable UUID primary key.
- * @property name Script display name.
- * @property content Script body.
- * @property useCount Number of insertions.
+ * @property name Command or script display name.
+ * @property content Command or script body.
+ * @property categoryId Identifier of the owning category.
  * @property modified Last modification timestamp for sync.
  */
 @Entity(tableName = "snippets")
@@ -146,7 +151,7 @@ data class SnippetEntity(
     @PrimaryKey val id: String,
     val name: String,
     val content: String,
-    val useCount: Int,
+    val categoryId: String = com.rice.ssh.data.CUSTOM_COMMAND_CATEGORY_ID,
     val modified: Long,
 )
 

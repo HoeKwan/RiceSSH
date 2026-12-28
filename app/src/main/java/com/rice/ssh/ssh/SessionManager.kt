@@ -103,10 +103,7 @@ class SessionManager(private val container: AppContainer) {
             ConnectionType.LOCAL -> LocalTransport(connection, settings.emulatorType, context.getExternalFilesDir(null)?.absolutePath ?: File(context.filesDir, "home").absolutePath, context)
         }
 
-        val snippetText = connection.snippetId?.let { id ->
-            val snippet = container.snippetRepo.get(id)
-            snippet?.content
-        }
+        val snippetText = container.snippetRepo.resolveContent(connection.snippetId)
 
         val session = TermSession(
             notificationId = nextNotificationId.incrementAndGet(),

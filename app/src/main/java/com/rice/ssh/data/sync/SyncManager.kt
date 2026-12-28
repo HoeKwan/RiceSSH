@@ -19,7 +19,10 @@ import com.rice.ssh.data.COL_IDENTITIES
 import com.rice.ssh.data.COL_PORT_FORWARDS
 import com.rice.ssh.data.COL_SNIPPETS
 import com.rice.ssh.data.COL_SSH_KEYS
+import com.rice.ssh.data.CUSTOM_COMMAND_CATEGORY_ID
 import com.rice.ssh.data.CryptoManager
+import com.rice.ssh.data.decodeCommandCategoryIds
+import com.rice.ssh.data.encodeCommandCategoryIds
 import com.rice.ssh.data.ConnectionRepository
 import com.rice.ssh.data.HostKeyRepository
 import com.rice.ssh.data.IdentityRepository
@@ -104,6 +107,7 @@ data class ConnectionPayload(
     val backspaceMode: Int = 0,
     val created: Long = 0,
     val sortOrder: Int = 0,
+    val snippetCategories: List<String> = emptyList(),
 )
 
 @Serializable
@@ -147,11 +151,11 @@ data class SshKeyPayload(
 )
 
 @Serializable
-/** Plaintext script payload before per-item encryption. */
+/** Plaintext command or script payload before per-item encryption. */
 data class SnippetPayload(
     val name: String = "",
     val content: String = "",
-    val useCount: Int = 0,
+    val categoryId: String = CUSTOM_COMMAND_CATEGORY_ID,
 )
 
 @Serializable
@@ -341,6 +345,7 @@ class SyncManager(
                     modified = item.modified,
                     created = if (p.created > 0L) p.created else item.modified,
                     sortOrder = p.sortOrder,
+                    snippetCategories = encodeCommandCategoryIds(p.snippetCategories.toSet()),
                 )
             } },
             encode = { entity ->
@@ -358,6 +363,7 @@ class SyncManager(
                         backspaceMode = e.backspaceMode,
                         created = e.created,
                         sortOrder = e.sortOrder,
+                        snippetCategories = decodeCommandCategoryIds(e.snippetCategories).sorted(),
                     )
                 )
             },
@@ -401,8 +407,14 @@ class SyncManager(
             localModels = localSnippets,
             remote = remoteSnippets,
             tombstones = tombstones,
-            decode = { item -> val p = json.decodeFromString<SnippetPayload>(crypto.decryptWithPassphrase(item.payload, pass)); SnippetEntity(item.id, p.name, p.content, p.useCount, item.modified) },
-            encode = { entity -> val e = entity as SnippetEntity; json.encodeToString(SnippetPayload(e.name, e.content, e.useCount)) },
+            decode = { item ->
+                val p = json.decodeFromString<SnippetPayload>(crypto.decryptWithPassphrase(item.payload, pass))
+                SnippetEntity(item.id, p.name, p.content, p.categoryId.ifBlank { CUSTOM_COMMAND_CATEGORY_ID }, item.modified)
+            },
+            encode = { entity ->
+                val e = entity as SnippetEntity
+                json.encodeToString(SnippetPayload(e.name, e.content, e.categoryId))
+            },
             applyLocal = { entity -> snippets.upsertRaw(entity as SnippetEntity) },
             deleteLocal = { id -> snippets.deleteRaw(id) },
         )

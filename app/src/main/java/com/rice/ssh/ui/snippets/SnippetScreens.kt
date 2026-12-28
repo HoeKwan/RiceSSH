@@ -1,9 +1,11 @@
 package com.rice.ssh.ui.snippets
 
-import androidx.compose.ui.res.stringResource
-import com.rice.ssh.R
-
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,26 +14,43 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LaptopMac
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.TextSnippet
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,6 +62,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,90 +73,280 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rice.ssh.AppContainer
+import com.rice.ssh.R
+import com.rice.ssh.data.AppSettings
+import com.rice.ssh.data.CUSTOM_COMMAND_CATEGORY_ID
+import com.rice.ssh.data.CommandCatalog
+import com.rice.ssh.data.CommandEntry
 import com.rice.ssh.data.Snippet
 import com.rice.ssh.ui.common.ConfirmDialog
 import com.rice.ssh.ui.common.EmptyState
 import com.rice.ssh.ui.common.FormSection
 import com.rice.ssh.ui.common.RiceCard
+import com.rice.ssh.ui.common.RiceDialog
 import com.rice.ssh.ui.common.RiceTopBar
+import com.rice.ssh.ui.common.SelectField
 import com.rice.ssh.ui.common.TextInput
 import com.rice.ssh.ui.common.TonalIcon
 import com.rice.ssh.ui.common.containerViewModel
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/** List state for reusable scripts with deletion support. */
-class SnippetsViewModel(private val container: AppContainer) : ViewModel() {
-    /** Observable scripts ordered by the repository. */
-    val snippets = container.snippetRepo.snippets.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-    /** Deletes the script with [id]. */
+/** Source filter used by the command and script library screen. */
+private enum class CommandSourceFilter { ALL, BUILT_IN, CUSTOM }
+
+/**
+ * State holder for the command and script library.
+ *
+ * Combines persisted custom snippets with bundled built-in entries and device-local category
+ * enablement. Category toggles and deletions are written through their owning stores so the
+ * terminal menu and connection editor observe the same state.
+ */
+class CommandLibraryViewModel(private val container: AppContainer) : ViewModel() {
+    /** Observable custom commands ordered by the repository. */
+    val snippets: StateFlow<List<Snippet>> = container.snippetRepo.snippets
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Observable settings snapshot providing disabled command categories. */
+    val settings: StateFlow<AppSettings> = container.prefs.settings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
+
+    /** Deletes a custom command or script by [id]. */
     fun delete(id: String) = viewModelScope.launch { container.snippetRepo.delete(id) }
+
+    /** Enables or disables an entire command category. */
+    fun setCategoryEnabled(categoryId: String, enabled: Boolean) = viewModelScope.launch {
+        container.prefs.setCommandCategoryEnabled(categoryId, enabled)
+    }
+
+    /** Duplicates a built-in entry into custom commands with the supplied display suffix. */
+    fun copyAsCustom(entry: CommandEntry, suffix: String) = viewModelScope.launch {
+        val base = entry.name.ifBlank { entry.content.take(32) }
+        container.snippetRepo.save(
+            Snippet(
+                name = "$base $suffix".trim(),
+                content = entry.content,
+                categoryId = entry.categoryId.ifBlank { CUSTOM_COMMAND_CATEGORY_ID },
+            ),
+        )
+    }
 }
 
 /**
- * Lists saved scripts with preview text, usage counts, edit and delete actions.
+ * Lists built-in and custom commands/scripts grouped by category.
  *
- * The list does not display explanatory subtitles or expose entry from settings; scripts are
- * opened from the home dashboard and per-connection selection.
+ * Supports free-text search, source filtering, category filtering, per-category enable/disable
+ * switches, editing/deleting custom entries, and viewing or duplicating built-in entries.
  */
 @Composable
-fun SnippetListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () -> Unit) {
-    val vm = containerViewModel { SnippetsViewModel(it) }
+fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () -> Unit) {
+    val vm = containerViewModel { CommandLibraryViewModel(it) }
     val snippets by vm.snippets.collectAsState()
+    val settings by vm.settings.collectAsState()
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val chinese = remember(configuration) { configuration.locales[0].language.startsWith("zh") }
+
+    var query by remember { mutableStateOf("") }
+    var sourceFilter by remember { mutableStateOf(CommandSourceFilter.ALL) }
+    var categoryFilter by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<Snippet?>(null) }
+    var detailTarget by remember { mutableStateOf<CommandEntry?>(null) }
+
+    val builtIns = remember { CommandCatalog.builtInEntries() }
+    val customEntries = remember(snippets) {
+        snippets.map { snippet ->
+            CommandEntry(
+                id = snippet.id,
+                name = snippet.name,
+                content = snippet.content,
+                categoryId = snippet.categoryId.ifBlank { CUSTOM_COMMAND_CATEGORY_ID },
+                builtIn = false,
+            )
+        }
+    }
+    val allEntries = remember(builtIns, customEntries) { builtIns + customEntries }
+    val disabled = settings.disabledCommandCategories
+    val categoryNames = CommandCatalog.categories.associate { it.id to CommandCatalog.categoryName(it.id, chinese) }
+
+    val filtered = allEntries.filter { entry ->
+        val sourceOk = when (sourceFilter) {
+            CommandSourceFilter.ALL -> true
+            CommandSourceFilter.BUILT_IN -> entry.builtIn
+            CommandSourceFilter.CUSTOM -> !entry.builtIn
+        }
+        val categoryOk = categoryFilter == null || entry.categoryId == categoryFilter
+        val lowerQuery = query.trim().lowercase()
+        val queryOk = lowerQuery.isEmpty() ||
+            entry.name.lowercase().contains(lowerQuery) ||
+            entry.content.lowercase().contains(lowerQuery) ||
+            entry.description.orEmpty().lowercase().contains(lowerQuery) ||
+            categoryNames[entry.categoryId].orEmpty().lowercase().contains(lowerQuery)
+        sourceOk && categoryOk && queryOk
+    }
+
+    val groups = CommandCatalog.categories.mapNotNull { category ->
+        val items = filtered.filter { it.categoryId == category.id }
+        val showEmptyCategory = items.isEmpty() &&
+            (categoryFilter == category.id ||
+                (category.id == CUSTOM_COMMAND_CATEGORY_ID && query.isBlank() &&
+                    sourceFilter == CommandSourceFilter.ALL && categoryFilter == null))
+        if (items.isEmpty() && !showEmptyCategory) null else category to items
+    }
 
     Scaffold(
         topBar = { RiceTopBar(title = stringResource(R.string.sn_title), onBack = onBack) },
         floatingActionButton = {
-            FloatingActionButton(onClick = onNew) { Icon(Icons.Default.Add, contentDescription = stringResource(R.string.sn_new)) }
+            FloatingActionButton(onClick = onNew) {
+                Icon(Icons.Default.Add, contentDescription = stringResource(R.string.sn_new))
+            }
         },
     ) { padding ->
-        if (snippets.isEmpty()) {
-            Column(Modifier.fillMaxSize().padding(padding)) {
-                EmptyState(Icons.Default.TextSnippet, stringResource(R.string.sn_title), stringResource(R.string.sn_empty_desc))
-            }
-        } else {
+        Column(Modifier.fillMaxSize().padding(padding)) {
             LazyColumn(
-                Modifier.fillMaxSize().padding(padding),
+                Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(snippets, key = { it.id }) { snippet ->
-                    var menu by remember { mutableStateOf(false) }
-                    RiceCard {
+                item(key = "command-filters") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            placeholder = { Text(stringResource(R.string.cmd_search_hint)) },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            trailingIcon = if (query.isNotEmpty()) {
+                                {
+                                    IconButton(onClick = { query = "" }) {
+                                        Icon(Icons.Default.Clear, contentDescription = stringResource(R.string.cmd_search_clear))
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.extraSmall,
+                        )
                         Row(
-                            Modifier.fillMaxWidth().clickable { onEdit(snippet.id) }.padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            TonalIcon(Icons.Default.TextSnippet)
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    snippet.name.ifBlank { stringResource(R.string.sn_unnamed) },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    snippet.content,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
+                            FilterChip(
+                                selected = sourceFilter == CommandSourceFilter.ALL,
+                                onClick = { sourceFilter = CommandSourceFilter.ALL },
+                                label = { Text(stringResource(R.string.cmd_source_all)) },
+                            )
+                            FilterChip(
+                                selected = sourceFilter == CommandSourceFilter.BUILT_IN,
+                                onClick = { sourceFilter = CommandSourceFilter.BUILT_IN },
+                                label = { Text(stringResource(R.string.cmd_source_builtin)) },
+                            )
+                            FilterChip(
+                                selected = sourceFilter == CommandSourceFilter.CUSTOM,
+                                onClick = { sourceFilter = CommandSourceFilter.CUSTOM },
+                                label = { Text(stringResource(R.string.cmd_source_custom)) },
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilterChip(
+                                selected = categoryFilter == null,
+                                onClick = { categoryFilter = null },
+                                label = { Text(stringResource(R.string.cmd_category_all)) },
+                            )
+                            CommandCatalog.categories.forEach { category ->
+                                FilterChip(
+                                    selected = categoryFilter == category.id,
+                                    onClick = { categoryFilter = category.id },
+                                    label = { Text(categoryNames[category.id].orEmpty()) },
                                 )
                             }
-                            Text(stringResource(R.string.sn_uses, snippet.useCount), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Box {
-                                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.sn_menu)) }
-                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                    DropdownMenuItem(text = { Text(stringResource(R.string.common_edit)) }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menu = false; onEdit(snippet.id) })
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error) },
-                                        leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
-                                        onClick = { menu = false; deleteTarget = snippet },
+                        }
+                    }
+                }
+
+                if (groups.isEmpty()) {
+                    item(key = "command-empty") {
+                        Box(Modifier.fillMaxWidth().padding(top = 48.dp)) {
+                            EmptyState(
+                                Icons.Default.Search,
+                                stringResource(R.string.cmd_no_matches),
+                                stringResource(R.string.cmd_no_matches_desc),
+                            )
+                        }
+                    }
+                } else {
+                    groups.forEach { (category, items) ->
+                        val enabled = category.id !in disabled
+                        item(key = "command-category-${category.id}") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TonalIcon(categoryIcon(category.id), size = 36)
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        categoryNames[category.id].orEmpty(),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        if (enabled) {
+                                            stringResource(R.string.cmd_category_count, items.size)
+                                        } else {
+                                            "${stringResource(R.string.cmd_category_count, items.size)} · ${stringResource(R.string.cmd_category_disabled)}"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                                Switch(
+                                    checked = enabled,
+                                    onCheckedChange = { vm.setCategoryEnabled(category.id, it) },
+                                )
+                            }
+                        }
+                        if (!enabled) {
+                            item(key = "command-category-off-${category.id}") {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        stringResource(R.string.cmd_category_disabled_hint),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        } else {
+                            items(items, key = { it.id }) { entry ->
+                                CommandCard(
+                                    entry = entry,
+                                    onOpen = {
+                                        if (entry.builtIn) detailTarget = entry else onEdit(entry.id)
+                                    },
+                                    onEdit = { onEdit(entry.id) },
+                                    onDelete = {
+                                        snippets.firstOrNull { it.id == entry.id }?.let { deleteTarget = it }
+                                    },
+                                    onCopy = {
+                                        copyToClipboard(context, entry.content)
+                                        Toast.makeText(context, R.string.cmd_copied, Toast.LENGTH_SHORT).show()
+                                    },
+                                    onCopyAsCustom = {
+                                        vm.copyAsCustom(entry, context.getString(R.string.cmd_duplicate_suffix))
+                                        Toast.makeText(context, R.string.cmd_saved_as_custom, Toast.LENGTH_SHORT).show()
+                                    },
+                                )
                             }
                         }
                     }
@@ -152,22 +365,189 @@ fun SnippetListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
             onDismiss = { deleteTarget = null },
         )
     }
+
+    detailTarget?.let { entry ->
+        RiceDialog(
+            icon = Icons.Default.Terminal,
+            title = entry.name,
+            onDismissRequest = { detailTarget = null },
+            confirmButton = {
+                TextButton(onClick = { detailTarget = null }) { Text(stringResource(R.string.common_close)) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    copyToClipboard(context, entry.content)
+                    Toast.makeText(context, R.string.cmd_copied, Toast.LENGTH_SHORT).show()
+                }) { Text(stringResource(R.string.common_copy)) }
+            },
+        ) {
+            entry.description?.takeIf { it.isNotBlank() }?.let { description ->
+                Text(
+                    description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                "${stringResource(R.string.cmd_detail_category)}: ${categoryNames[entry.categoryId] ?: entry.categoryId}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                SelectionContainer {
+                    Text(
+                        entry.content,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(12.dp),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = {
+                    vm.copyAsCustom(entry, context.getString(R.string.cmd_duplicate_suffix))
+                    Toast.makeText(context, R.string.cmd_saved_as_custom, Toast.LENGTH_SHORT).show()
+                    detailTarget = null
+                }) { Text(stringResource(R.string.cmd_copy_as_custom)) }
+            }
+        }
+    }
+}
+
+/** Renders one command or script card with overflow actions and preview text. */
+@Composable
+private fun CommandCard(
+    entry: CommandEntry,
+    onOpen: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onCopy: () -> Unit,
+    onCopyAsCustom: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    RiceCard {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TonalIcon(Icons.Default.Terminal, size = 36)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        entry.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = MaterialTheme.shapes.extraSmall,
+                    ) {
+                        Text(
+                            stringResource(if (entry.builtIn) R.string.cmd_badge_builtin else R.string.cmd_badge_custom),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+                entry.description?.takeIf { it.isNotBlank() }?.let { description ->
+                    Text(
+                        description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    entry.content,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = if (entry.description.isNullOrBlank()) 2 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box {
+                IconButton(onClick = { menu = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.sn_menu))
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.common_copy)) },
+                        leadingIcon = { Icon(Icons.Default.Description, null) },
+                        onClick = { menu = false; onCopy() },
+                    )
+                    if (entry.builtIn) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.cmd_copy_as_custom)) },
+                            leadingIcon = { Icon(Icons.Default.Add, null) },
+                            onClick = { menu = false; onCopyAsCustom() },
+                        )
+                    } else {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.common_edit)) },
+                            leadingIcon = { Icon(Icons.Default.Edit, null) },
+                            onClick = { menu = false; onEdit() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                            onClick = { menu = false; onDelete() },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Copies [text] to the system clipboard. */
+private fun copyToClipboard(context: Context, text: String) {
+    val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    manager.setPrimaryClip(ClipData.newPlainText("command", text))
+}
+
+/** Maps category identifiers to representative Material icons. */
+private fun categoryIcon(categoryId: String): ImageVector = when (categoryId) {
+    "linux-system" -> Icons.Default.Memory
+    "linux-network" -> Icons.Default.Language
+    "linux-files" -> Icons.Default.Folder
+    "linux-backup" -> Icons.Default.Archive
+    "linux-ops" -> Icons.Default.Build
+    "linux-users" -> Icons.Default.Person
+    "linux-logs" -> Icons.Default.Description
+    "windows" -> Icons.Default.DesktopWindows
+    "macos" -> Icons.Default.LaptopMac
+    else -> Icons.Default.Terminal
 }
 
 /**
- * Editor state for creating or updating a script.
+ * Editor state for creating or updating a custom command or script.
  *
- * Loads the existing name and command content, saves non-blank content, and supports deleting
- * an existing script.
+ * Loads an existing snippet's name, content, and category, and persists non-blank content with
+ * its selected category. Built-in catalog entries are never edited directly; users duplicate
+ * them into custom entries instead.
  */
-class SnippetEditViewModel(private val container: AppContainer, private val snippetId: String?) : ViewModel() {
+class CommandEditViewModel(private val container: AppContainer, private val snippetId: String?) : ViewModel() {
     var loaded by mutableStateOf(false)
     var isNew by mutableStateOf(snippetId == null)
     var name by mutableStateOf("")
     var content by mutableStateOf("")
+    var categoryId by mutableStateOf(CUSTOM_COMMAND_CATEGORY_ID)
     var saved by mutableStateOf(false)
 
-    /** Loads the existing script once. */
+    /** Loads the existing custom command once. */
     fun load() {
         if (loaded) return
         loaded = true
@@ -176,21 +556,27 @@ class SnippetEditViewModel(private val container: AppContainer, private val snip
             isNew = false
             name = snippet.name
             content = snippet.content
+            categoryId = snippet.categoryId.ifBlank { CUSTOM_COMMAND_CATEGORY_ID }
         }
     }
 
-    /** Persists the script when content is non-blank. */
+    /** Persists the custom command when content is non-blank. */
     fun save() {
         if (content.isBlank()) return
         viewModelScope.launch {
             container.snippetRepo.save(
-                Snippet(id = snippetId ?: java.util.UUID.randomUUID().toString(), name = name.trim(), content = content),
+                Snippet(
+                    id = snippetId ?: java.util.UUID.randomUUID().toString(),
+                    name = name.trim(),
+                    content = content,
+                    categoryId = categoryId,
+                ),
             )
             saved = true
         }
     }
 
-    /** Deletes the existing script and signals completion. */
+    /** Deletes the existing custom command and signals completion. */
     fun delete() {
         val id = snippetId ?: return
         viewModelScope.launch {
@@ -200,13 +586,16 @@ class SnippetEditViewModel(private val container: AppContainer, private val snip
     }
 }
 
+/** Form screen for creating or editing one custom command or script. */
 @Composable
-/** Form screen for naming and editing a script command with save and delete actions. */
-fun SnippetEditScreen(snippetId: String?, onBack: () -> Unit, onSaved: () -> Unit) {
-    val vm = containerViewModel(key = "snippet-${snippetId ?: "new"}") { SnippetEditViewModel(it, snippetId) }
+fun CommandEditScreen(snippetId: String?, onBack: () -> Unit, onSaved: () -> Unit) {
+    val vm = containerViewModel(key = "snippet-${snippetId ?: "new"}") { CommandEditViewModel(it, snippetId) }
     LaunchedEffect(Unit) { vm.load() }
     LaunchedEffect(vm.saved) { if (vm.saved) onSaved() }
     var confirmDelete by remember { mutableStateOf(false) }
+    var categoryMenu by remember { mutableStateOf(false) }
+    val configuration = LocalConfiguration.current
+    val chinese = remember(configuration) { configuration.locales[0].language.startsWith("zh") }
 
     Scaffold(
         topBar = {
@@ -233,6 +622,22 @@ fun SnippetEditScreen(snippetId: String?, onBack: () -> Unit, onSaved: () -> Uni
         ) {
             FormSection(stringResource(R.string.sn_info)) {
                 TextInput(stringResource(R.string.common_name), vm.name, { vm.name = it }, hint = stringResource(R.string.sn_name_hint))
+                Box {
+                    SelectField(
+                        label = stringResource(R.string.cmd_category),
+                        value = CommandCatalog.categoryName(vm.categoryId, chinese),
+                        placeholder = CommandCatalog.categoryName(CUSTOM_COMMAND_CATEGORY_ID, chinese),
+                        onClick = { categoryMenu = true },
+                    )
+                    DropdownMenu(expanded = categoryMenu, onDismissRequest = { categoryMenu = false }) {
+                        CommandCatalog.categories.forEach { category ->
+                            DropdownMenuItem(
+                                text = { Text(CommandCatalog.categoryName(category.id, chinese)) },
+                                onClick = { vm.categoryId = category.id; categoryMenu = false },
+                            )
+                        }
+                    }
+                }
             }
             FormSection(stringResource(R.string.sn_content)) {
                 TextInput(

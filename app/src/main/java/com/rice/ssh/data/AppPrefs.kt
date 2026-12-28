@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -66,6 +67,7 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
  * @property syncLastTime Timestamp of the last completed sync in epoch milliseconds.
  * @property updatePreview Whether update checks include GitHub pre-release builds.
  * @property hostSortMode Device-local host list sort mode.
+ * @property disabledCommandCategories Device-local set of disabled command and script categories.
  * @property settingsModified Timestamp of the last local settings edit, used for last-write-wins sync.
  */
 data class AppSettings(
@@ -116,6 +118,7 @@ data class AppSettings(
     val syncLastTime: Long = 0L,
     val updatePreview: Boolean = false,
     val hostSortMode: Int = HOST_SORT_NAME,
+    val disabledCommandCategories: Set<String> = emptySet(),
     val settingsModified: Long = 0L,
 ) {
     companion object {
@@ -193,6 +196,7 @@ class AppPrefs(private val context: Context) {
         val syncLastTime = longPreferencesKey("webdav:last_sync")
         val updatePreview = booleanPreferencesKey("update:preview")
         val hostSortMode = intPreferencesKey("home:host_sort_mode")
+        val disabledCommandCategories = stringSetPreferencesKey("commands:disabled_categories")
         val settingsModified = longPreferencesKey("sync:settings_modified")
     }
 
@@ -249,6 +253,7 @@ class AppPrefs(private val context: Context) {
         hostSortMode = (this[Keys.hostSortMode] ?: AppSettings.HOST_SORT_NAME)
             .takeIf { it in AppSettings.HOST_SORT_NAME..AppSettings.HOST_SORT_CUSTOM }
             ?: AppSettings.HOST_SORT_NAME,
+        disabledCommandCategories = this[Keys.disabledCommandCategories] ?: emptySet(),
         settingsModified = this[Keys.settingsModified] ?: 0L,
     )
 
@@ -377,6 +382,21 @@ class AppPrefs(private val context: Context) {
      */
     suspend fun setHostSortMode(mode: Int) = edit(settingModified = false) {
         it[Keys.hostSortMode] = mode.coerceIn(AppSettings.HOST_SORT_NAME, AppSettings.HOST_SORT_CUSTOM)
+    }
+
+    /**
+     * Persists whether a command and script category is enabled.
+     *
+     * Category visibility is device-local UI state and therefore does not mark synced settings
+     * as modified. Built-in and custom items in a disabled category are hidden from the terminal
+     * menu and library list while retaining their stored data.
+     *
+     * @param categoryId Stable category identifier.
+     * @param enabled True to enable the category, false to disable it.
+     */
+    suspend fun setCommandCategoryEnabled(categoryId: String, enabled: Boolean) = edit(settingModified = false) {
+        val current = it[Keys.disabledCommandCategories] ?: emptySet()
+        it[Keys.disabledCommandCategories] = if (enabled) current - categoryId else current + categoryId
     }
 
 

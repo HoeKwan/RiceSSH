@@ -20,17 +20,17 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ConnectionCounterEntity::class,
         DeletedItemEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 /**
  * Room database for all persistent RiceSSH data.
  *
- * The database stores connections, groups, identities, SSH keys, scripts, port forwards, host
- * keys, usage counters, and sync tombstones. Schema changes are applied through explicit
- * migrations so user data is preserved across released versions.
+ * The database stores connections, groups, identities, SSH keys, custom commands and scripts,
+ * port forwards, host keys, usage counters, and sync tombstones. Schema changes are applied
+ * through explicit migrations so user data is preserved across released versions.
  *
- * Schema version: 5.
+ * Schema version: 6.
  */
 abstract class RiceDatabase : RoomDatabase() {
     /** Returns data-access methods for saved connections. */
@@ -77,6 +77,29 @@ abstract class RiceDatabase : RoomDatabase() {
         }
 
         /**
+         * Adds connection category assignments and migrates custom commands to categorized rows.
+         *
+         * The legacy `snippets.useCount` column is removed by rebuilding the table so existing
+         * custom commands survive with the default `custom` category.
+         */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE connections ADD COLUMN snippetCategories TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS snippets_new (" +
+                        "id TEXT NOT NULL, name TEXT NOT NULL, content TEXT NOT NULL, " +
+                        "categoryId TEXT NOT NULL, modified INTEGER NOT NULL, PRIMARY KEY(id))",
+                )
+                db.execSQL(
+                    "INSERT INTO snippets_new (id, name, content, categoryId, modified) " +
+                        "SELECT id, name, content, 'custom', modified FROM snippets",
+                )
+                db.execSQL("DROP TABLE snippets")
+                db.execSQL("ALTER TABLE snippets_new RENAME TO snippets")
+            }
+        }
+
+        /**
          * Builds the Room database and registers all schema migrations.
          *
          * The database file is named `ricessh.db`.
@@ -88,6 +111,6 @@ abstract class RiceDatabase : RoomDatabase() {
             context.applicationContext,
             RiceDatabase::class.java,
             "ricessh.db",
-        ).addMigrations(MIGRATION_4_5).build()
+        ).addMigrations(MIGRATION_4_5, MIGRATION_5_6).build()
     }
 }
