@@ -46,7 +46,6 @@ import com.rice.ssh.service.AppNotifications
 import com.rice.ssh.ssh.ParsedConnectionUri
 import com.rice.ssh.ssh.parseConnectionUri
 import com.rice.ssh.ui.home.ConnectionEditScreen
-import com.rice.ssh.ui.home.GroupEditScreen
 import com.rice.ssh.ui.forwards.PortForwardEditScreen
 import com.rice.ssh.ui.snippets.SnippetEditScreen
 import com.rice.ssh.ui.snippets.SnippetListScreen
@@ -319,7 +318,6 @@ private fun RiceNavHost(
                 onOpenSnippets = { go("snippets") },
                 onNewConnection = { go("connection/new") },
                 onEditConnection = { id -> go("connection/edit/$id") },
-                onEditGroup = { id -> go("group/edit/$id") },
                 onOpenPortForwards = { id -> go("connection/forwards/$id") },
                 onOpenTerminal = { id -> go("terminal/${Uri.encode("connection:$id")}") },
                 onQuickConnect = { parsed -> go("terminal/${Uri.encode("quick:" + parsedToUriString(parsed))}") },
@@ -354,9 +352,6 @@ private fun RiceNavHost(
         composable("connection/edit/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
             val id = entry.arguments?.getString("id")
             ConnectionEditScreen(connectionId = id, onBack = { nav.popBackStack() }, onSaved = { nav.popBackStack() })
-        }
-        composable("group/edit/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
-            GroupEditScreen(groupId = entry.arguments?.getString("id"), onBack = { nav.popBackStack() }, onSaved = { nav.popBackStack() })
         }
                 composable(
             "forward/new/{connId}",

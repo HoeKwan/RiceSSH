@@ -137,7 +137,6 @@ fun HomeScreen(
     onOpenSnippets: () -> Unit,
     onNewConnection: () -> Unit,
     onEditConnection: (String) -> Unit,
-    onEditGroup: (String) -> Unit,
     onOpenPortForwards: (String) -> Unit,
     onOpenTerminal: (connectionId: String) -> Unit,
     onQuickConnect: (ParsedConnectionUri) -> Unit,
@@ -162,6 +161,7 @@ fun HomeScreen(
     var deleteTarget by remember { mutableStateOf<HomeDeleteTarget?>(null) }
     var terminateTarget by remember { mutableStateOf<TermSession?>(null) }
     var newGroupDialog by remember { mutableStateOf(false) }
+    var editGroupTarget by remember { mutableStateOf<ConnectionGroup?>(null) }
     var groupDragOrder by remember { mutableStateOf<List<String>?>(null) }
     var draggingGroupId by remember { mutableStateOf<String?>(null) }
     var connectionDragging by remember { mutableStateOf(false) }
@@ -486,7 +486,7 @@ fun HomeScreen(
                                     onToggle = {
                                         collapsedGroups = if (group.id in collapsedGroups) collapsedGroups - group.id else collapsedGroups + group.id
                                     },
-                                    onEdit = { onEditGroup(group.id) },
+                                    onEdit = { editGroupTarget = group },
                                     onDelete = { deleteTarget = HomeDeleteTarget.Group(group) },
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -626,6 +626,23 @@ fun HomeScreen(
         )
     }
 
+    editGroupTarget?.let { target ->
+        var name by remember(target.id) { mutableStateOf(target.name) }
+        RiceDialog(
+            icon = Icons.Default.Edit,
+            title = stringResource(R.string.home_edit_group),
+            onDismissRequest = { editGroupTarget = null },
+            confirmButton = {
+                TextButton(
+                    enabled = name.isNotBlank(),
+                    onClick = { vm.renameGroup(target.id, name); editGroupTarget = null },
+                ) { Text(stringResource(R.string.common_save)) }
+            },
+            dismissButton = { TextButton(onClick = { editGroupTarget = null }) { Text(stringResource(R.string.common_cancel)) } },
+        ) {
+            TextInput(stringResource(R.string.home_group_name), name, { name = it }, hint = stringResource(R.string.home_group_name_hint))
+        }
+    }
     if (newGroupDialog) {
         var name by remember { mutableStateOf("") }
         RiceDialog(

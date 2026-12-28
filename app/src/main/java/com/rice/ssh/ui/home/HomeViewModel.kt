@@ -116,6 +116,16 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    /** Renames the group with [id] after trimming; blank names are ignored. */
+    fun renameGroup(id: String, name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            val group = container.connectionRepo.allGroups().firstOrNull { it.id == id } ?: return@launch
+            container.connectionRepo.saveGroup(group.copy(name = trimmed))
+        }
+    }
+
     /**
      * Persists the selected host list sort mode.
      *
