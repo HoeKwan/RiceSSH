@@ -77,6 +77,8 @@ enum class ForwardMode(val storage: Int) {
  * @property moshCommand Optional per-connection mosh-server command override.
  * @property backspaceMode Backspace byte convention for this connection.
  * @property modified Last modification time in epoch milliseconds for sync merging.
+ * @property created Creation time in epoch milliseconds for recently-added sorting.
+ * @property sortOrder Custom display position for manual drag sorting.
  */
 data class Connection(
     val id: String = UUID.randomUUID().toString(),
@@ -90,6 +92,8 @@ data class Connection(
     val moshCommand: String? = null,
     val backspaceMode: BackspaceMode = BackspaceMode.DEFAULT,
     val modified: Long = 0L,
+    val created: Long = 0L,
+    val sortOrder: Int = 0,
 ) {
     /** Returns the nickname, then address, then a transport-specific fallback for display. */
     val displayName: String
@@ -102,11 +106,15 @@ data class Connection(
  * @property id Stable UUID primary key.
  * @property name User-visible folder name.
  * @property modified Last modification time in epoch milliseconds.
+ * @property created Creation time in epoch milliseconds for recently-added sorting.
+ * @property sortOrder Custom display position for manual drag sorting.
  */
 data class ConnectionGroup(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val modified: Long = 0L,
+    val created: Long = 0L,
+    val sortOrder: Int = 0,
 )
 
 /**
@@ -251,9 +259,11 @@ data class HostKey(
  * @property id Stable record identifier.
  * @property connectionId Connection whose counter is tracked.
  * @property count Number of completed connection attempts.
+ * @property lastConnected Timestamp of the most recent successful connection in epoch milliseconds.
  */
 data class ConnectionCounter(
     val id: String = UUID.randomUUID().toString(),
     val connectionId: String,
     val count: Int = 0,
+    val lastConnected: Long = 0L,
 )

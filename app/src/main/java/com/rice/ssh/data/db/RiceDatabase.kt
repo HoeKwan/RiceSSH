@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -18,17 +20,17 @@ import androidx.room.RoomDatabase
         ConnectionCounterEntity::class,
         DeletedItemEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 /**
  * Room database for all persistent RiceSSH data.
  *
  * The database stores connections, groups, identities, SSH keys, scripts, port forwards, host
- * keys, usage counters, and sync tombstones. Version changes intentionally use destructive
- * migration because the application has no released data compatibility contract.
+ * keys, usage counters, and sync tombstones. Schema changes are applied through explicit
+ * migrations so user data is preserved across released versions.
  *
- * Schema version: 4.
+ * Schema version: 5.
  */
 abstract class RiceDatabase : RoomDatabase() {
     /** Returns data-access methods for saved connections. */
@@ -54,10 +56,30 @@ abstract class RiceDatabase : RoomDatabase() {
 
     companion object {
         /**
-         * Builds the Room database using a destructive fallback for schema changes.
+         * Adds creation timestamps, custom sort positions, and last-connected timestamps.
          *
-         * Destructive migration is acceptable while the project is in development and avoids carrying
-         * legacy migration code. The database file is named `ricessh.db`.
+         * Existing rows are backfilled from their modification timestamps and SQLite row order so
+         * upgraded installations retain a stable custom ordering matching their prior list.
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val now = System.currentTimeMillis()
+                db.execSQL("ALTER TABLE connections ADD COLUMN created INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE connections ADD COLUMN sortOrder INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE connections SET created = CASE WHEN modified > 0 THEN modified ELSE $now END")
+                db.execSQL("UPDATE connections SET sortOrder = rowid")
+                db.execSQL("ALTER TABLE groups ADD COLUMN created INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE groups ADD COLUMN sortOrder INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE groups SET created = CASE WHEN modified > 0 THEN modified ELSE $now END")
+                db.execSQL("UPDATE groups SET sortOrder = rowid")
+                db.execSQL("ALTER TABLE connection_counters ADD COLUMN lastConnected INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /**
+         * Builds the Room database and registers all schema migrations.
+         *
+         * The database file is named `ricessh.db`.
          *
          * @param context Any context; the application context is used internally.
          * @return Configured singleton-style database instance.
@@ -66,6 +88,6 @@ abstract class RiceDatabase : RoomDatabase() {
             context.applicationContext,
             RiceDatabase::class.java,
             "ricessh.db",
-        ).fallbackToDestructiveMigration().build()
+        ).addMigrations(MIGRATION_4_5).build()
     }
 }

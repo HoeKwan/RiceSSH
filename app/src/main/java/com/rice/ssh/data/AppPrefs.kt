@@ -65,6 +65,7 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
  * @property syncPassphrase Encrypted sync passphrase stored locally.
  * @property syncLastTime Timestamp of the last completed sync in epoch milliseconds.
  * @property updatePreview Whether update checks include GitHub pre-release builds.
+ * @property hostSortMode Device-local host list sort mode.
  * @property settingsModified Timestamp of the last local settings edit, used for last-write-wins sync.
  */
 data class AppSettings(
@@ -114,6 +115,7 @@ data class AppSettings(
     val syncPassphrase: String = "",
     val syncLastTime: Long = 0L,
     val updatePreview: Boolean = false,
+    val hostSortMode: Int = HOST_SORT_NAME,
     val settingsModified: Long = 0L,
 ) {
     companion object {
@@ -127,6 +129,14 @@ data class AppSettings(
         const val CREDENTIAL_PIN = "pin"
         /** Lock credential is a drawn 3x3 pattern. */
         const val CREDENTIAL_PATTERN = "pattern"
+        /** Sort hosts case-insensitively by display name. */
+        const val HOST_SORT_NAME = 0
+        /** Sort hosts by most recent successful connection. */
+        const val HOST_SORT_RECENT_CONNECTED = 1
+        /** Sort hosts by creation time, newest first. */
+        const val HOST_SORT_RECENT_ADDED = 2
+        /** Use the user-defined drag order. */
+        const val HOST_SORT_CUSTOM = 3
     }
 }
 
@@ -182,6 +192,7 @@ class AppPrefs(private val context: Context) {
         val syncPassphrase = stringPreferencesKey("webdav:passphrase")
         val syncLastTime = longPreferencesKey("webdav:last_sync")
         val updatePreview = booleanPreferencesKey("update:preview")
+        val hostSortMode = intPreferencesKey("home:host_sort_mode")
         val settingsModified = longPreferencesKey("sync:settings_modified")
     }
 
@@ -235,6 +246,9 @@ class AppPrefs(private val context: Context) {
         syncPassphrase = this[Keys.syncPassphrase] ?: "",
         syncLastTime = this[Keys.syncLastTime] ?: 0L,
         updatePreview = this[Keys.updatePreview] ?: false,
+        hostSortMode = (this[Keys.hostSortMode] ?: AppSettings.HOST_SORT_NAME)
+            .takeIf { it in AppSettings.HOST_SORT_NAME..AppSettings.HOST_SORT_CUSTOM }
+            ?: AppSettings.HOST_SORT_NAME,
         settingsModified = this[Keys.settingsModified] ?: 0L,
     )
 
@@ -355,6 +369,15 @@ class AppPrefs(private val context: Context) {
 
     /** Persists whether update checks include pre-release GitHub releases. */
     suspend fun setUpdatePreview(enabled: Boolean) = edit(settingModified = false) { it[Keys.updatePreview] = enabled }
+
+    /**
+     * Persists the device-local host list sort mode without marking synced settings as changed.
+     *
+     * @param mode One of the `HOST_SORT_*` constants on [AppSettings].
+     */
+    suspend fun setHostSortMode(mode: Int) = edit(settingModified = false) {
+        it[Keys.hostSortMode] = mode.coerceIn(AppSettings.HOST_SORT_NAME, AppSettings.HOST_SORT_CUSTOM)
+    }
 
 
     /**

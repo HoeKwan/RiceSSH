@@ -31,8 +31,6 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.TextSnippet
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -129,7 +127,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     /** Installed application version name used for update checks and the About row. */
     val currentVersion = container.updateManager.currentVersion()
     /** Installed version formatted for the About section. */
-    val versionLabel = "$currentVersion (RiceSSH)"
+    val versionLabel = "$currentVersion (${container.context.getString(R.string.settings_check_update)})"
     /** Current state of the update check and download flow. */
     var updateState by mutableStateOf(UpdateUiState())
         private set
@@ -523,33 +521,16 @@ fun SettingsScreen(
             }
 
             SettingsSection(stringResource(R.string.settings_section_about), Icons.Default.Info) {
-                ValueRow(stringResource(R.string.settings_version), vm.versionLabel) {}
+                ValueRow(
+                    stringResource(R.string.settings_version),
+                    vm.versionLabel,
+                ) { vm.checkForUpdate() }
                 RowDivider()
                 SwitchRow(
                     stringResource(R.string.settings_update_preview),
                     s.updatePreview,
                     stringResource(R.string.settings_update_preview_desc),
                 ) { vm.setUpdatePreview(it) }
-                RowDivider()
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Button(
-                        onClick = { vm.checkForUpdate() },
-                        enabled = !vm.updateState.checking && !vm.updateState.downloading,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        if (vm.updateState.checking) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = LocalContentColor.current,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.settings_checking_update))
-                        } else {
-                            Text(stringResource(R.string.settings_check_update))
-                        }
-                    }
-                }
             }
         }
     }

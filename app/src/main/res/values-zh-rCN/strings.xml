@@ -50,6 +50,11 @@
     <string name="home_quick_example">例如 root@192.168.1.1:22</string>
     <string name="home_sessions">会话</string>
     <string name="home_hosts">主机</string>
+    <string name="home_sort">排序</string>
+    <string name="home_sort_name">名称</string>
+    <string name="home_sort_recent_connected">最近连接</string>
+    <string name="home_sort_recent_added">最近添加</string>
+    <string name="home_sort_custom">自定义</string>
     <string name="home_ungrouped">未分组</string>
     <string name="home_delete_host">删除主机</string>
     <string name="home_delete_host_confirm">确定要删除“%1$s”吗？它的端口转发也会一并删除。</string>

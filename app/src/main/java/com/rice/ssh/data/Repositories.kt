@@ -1,6 +1,7 @@
 package com.rice.ssh.data
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.rice.ssh.R
 import com.rice.ssh.data.CryptoManager
 import com.rice.ssh.data.db.ConnectionCounterDao
@@ -77,27 +78,43 @@ class ConnectionRepository(private val db: RiceDatabase, private val appContext:
     /** Live stream of saved connections ordered by display name and address. */
     val connections: Flow<List<Connection>> = dao.observeAll().map { list -> list.map { it.toModel() } }
     /** Live stream of connection folders ordered by name. */
-    val groups: Flow<List<ConnectionGroup>> = groupDao.observeAll().map { list -> list.map { ConnectionGroup(it.id, it.name, it.modified) } }
+    val groups: Flow<List<ConnectionGroup>> = groupDao.observeAll().map { list -> list.map { ConnectionGroup(it.id, it.name, it.modified, it.created, it.sortOrder) } }
     /** Live stream of `(connectionId, groupId)` membership pairs. */
     val memberships: Flow<List<Pair<String, String>>> = membershipDao.observeAll().map { list -> list.map { it.connectionId to it.groupId } }
     /** Live stream of non-zero connection usage counters ordered by count. */
-    val counters: Flow<List<ConnectionCounter>> = counterDao.observeAll().map { list -> list.map { ConnectionCounter(connectionId = it.connectionId, count = it.count) } }
+    val counters: Flow<List<ConnectionCounter>> = counterDao.observeAll().map { list -> list.map { ConnectionCounter(connectionId = it.connectionId, count = it.count, lastConnected = it.lastConnected) } }
 
     /** Returns all saved connections as a one-shot list. */
     suspend fun all(): List<Connection> = dao.getAll().map { it.toModel() }
     /** Looks up a connection by ID, returning null for a null or missing ID. */
     suspend fun get(id: String?): Connection? = id?.let { dao.getById(it)?.toModel() }
     /** Returns all folders as a one-shot list. */
-    suspend fun allGroups(): List<ConnectionGroup> = groupDao.getAll().map { ConnectionGroup(it.id, it.name, it.modified) }
+    suspend fun allGroups(): List<ConnectionGroup> = groupDao.getAll().map { ConnectionGroup(it.id, it.name, it.modified, it.created, it.sortOrder) }
 
     /**
      * Inserts or updates a connection and stamps its modification time.
+     *
+     * New rows receive the current timestamp as their creation time and the next custom position.
+     * Existing rows keep their original creation timestamp and custom position unless explicitly
+     * changed by the caller.
      *
      * @param connection Connection model to persist.
      * @return The saved copy carrying the new modification timestamp.
      */
     suspend fun save(connection: Connection): Connection {
-        val updated = connection.copy(modified = stamp())
+        val now = stamp()
+        val existing = dao.getById(connection.id)
+        val created = when {
+            connection.created > 0L -> connection.created
+            existing != null -> existing.created
+            else -> now
+        }
+        val sortOrder = when {
+            connection.sortOrder > 0 -> connection.sortOrder
+            existing != null -> existing.sortOrder
+            else -> (dao.getAll().maxOfOrNull { it.sortOrder } ?: 0) + 1
+        }
+        val updated = connection.copy(modified = now, created = created, sortOrder = sortOrder)
         dao.upsert(updated.toEntity())
         return updated
     }
@@ -123,10 +140,32 @@ class ConnectionRepository(private val db: RiceDatabase, private val appContext:
      */
     suspend fun duplicate(id: String): Connection? {
         val original = get(id) ?: return null
-        val copy = original.copy(id = java.util.UUID.randomUUID().toString(), nickname = appContext.getString(R.string.common_copy_of, original.displayName), modified = 0)
+        val copy = original.copy(
+            id = java.util.UUID.randomUUID().toString(),
+            nickname = appContext.getString(R.string.common_copy_of, original.displayName),
+            modified = 0,
+            created = 0L,
+            sortOrder = 0,
+        )
         val saved = save(copy)
         groupIdsFor(id).forEach { addToGroup(saved.id, it) }
         return saved
+    }
+
+    /**
+     * Persists a new custom ordering for connections within one group or the ungrouped section.
+     *
+     * Only the supplied IDs are repositioned; each row receives its one-based position and a fresh
+     * modification timestamp so the change participates in sync last-write-wins merging.
+     *
+     * @param orderedIds Connection IDs in their new display order.
+     */
+    suspend fun reorderConnections(orderedIds: List<String>) {
+        if (orderedIds.isEmpty()) return
+        val now = stamp()
+        db.withTransaction {
+            orderedIds.forEachIndexed { index, id -> dao.updateSortOrder(id, index + 1, now) }
+        }
     }
 
     /** Returns the folder IDs containing the connection. */
@@ -145,15 +184,47 @@ class ConnectionRepository(private val db: RiceDatabase, private val appContext:
         membershipDao.insertAll(listOf(MembershipEntity(connectionId, groupId)))
     }
 
-    /** Inserts or updates a folder and stamps its modification time. */
+    /**
+     * Inserts or updates a folder and stamps its modification time.
+     *
+     * New folders receive the current timestamp as creation time and the next custom position.
+     * Existing folders retain their creation timestamp and custom position unless changed.
+     */
     suspend fun saveGroup(group: ConnectionGroup): ConnectionGroup {
-        val updated = group.copy(modified = stamp())
-        groupDao.upsert(GroupEntity(updated.id, updated.name, updated.modified))
+        val now = stamp()
+        val existing = groupDao.getById(group.id)
+        val created = when {
+            group.created > 0L -> group.created
+            existing != null -> existing.created
+            else -> now
+        }
+        val sortOrder = when {
+            group.sortOrder > 0 -> group.sortOrder
+            existing != null -> existing.sortOrder
+            else -> (groupDao.getAll().maxOfOrNull { it.sortOrder } ?: 0) + 1
+        }
+        val updated = group.copy(modified = now, created = created, sortOrder = sortOrder)
+        groupDao.upsert(GroupEntity(updated.id, updated.name, updated.modified, updated.created, updated.sortOrder))
         return updated
     }
 
     /** Creates and persists a new folder with the supplied display name. */
     suspend fun createGroup(name: String): ConnectionGroup = saveGroup(ConnectionGroup(name = name))
+
+    /**
+     * Persists a new custom ordering for groups.
+     *
+     * Each supplied group receives a one-based position and a fresh modification timestamp.
+     *
+     * @param orderedIds Group IDs in their new display order.
+     */
+    suspend fun reorderGroups(orderedIds: List<String>) {
+        if (orderedIds.isEmpty()) return
+        val now = stamp()
+        db.withTransaction {
+            orderedIds.forEachIndexed { index, id -> groupDao.updateSortOrder(id, index + 1, now) }
+        }
+    }
 
     /** Deletes a folder, its memberships, and records a sync tombstone. */
     suspend fun deleteGroup(id: String) {
@@ -164,10 +235,21 @@ class ConnectionRepository(private val db: RiceDatabase, private val appContext:
 
 
 
-    /** Increments the connection usage counter atomically at the repository level. */
+    /**
+     * Increments the connection usage counter and records the latest successful connection time.
+     *
+     * The timestamp drives the recently-connected host sort mode.
+     */
     suspend fun incrementCounter(connectionId: String) {
         val existing = counterDao.get(connectionId)
-        counterDao.upsert(ConnectionCounterEntity(connectionId, (existing?.count ?: 0) + 1))
+        val now = stamp()
+        counterDao.upsert(
+            ConnectionCounterEntity(
+                connectionId = connectionId,
+                count = (existing?.count ?: 0) + 1,
+                lastConnected = now,
+            )
+        )
     }
 
 
@@ -213,6 +295,8 @@ private fun ConnectionEntity.toModel() = Connection(
     snippetId = snippetId,
     moshCommand = moshCommand,
     backspaceMode = BackspaceMode.fromStorage(backspaceMode),
+    created = created,
+    sortOrder = sortOrder,
     modified = modified,
 )
 
@@ -229,6 +313,8 @@ private fun Connection.toEntity() = ConnectionEntity(
     moshCommand = moshCommand,
     backspaceMode = backspaceMode.storage,
     modified = modified,
+    created = created,
+    sortOrder = sortOrder,
 )
 
 /**

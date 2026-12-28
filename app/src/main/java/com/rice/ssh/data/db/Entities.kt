@@ -20,6 +20,8 @@ import androidx.room.PrimaryKey
  * @property moshCommand Optional Mosh server command override.
  * @property backspaceMode [com.rice.ssh.data.BackspaceMode] storage code.
  * @property modified Last modification timestamp for sync.
+ * @property created Creation timestamp used for recently-added sorting.
+ * @property sortOrder User-defined position used for custom sorting.
  */
 @Entity(tableName = "connections")
 data class ConnectionEntity(
@@ -34,6 +36,8 @@ data class ConnectionEntity(
     val moshCommand: String?,
     val backspaceMode: Int,
     val modified: Long,
+    val created: Long = 0L,
+    val sortOrder: Int = 0,
 )
 
 /**
@@ -42,12 +46,16 @@ data class ConnectionEntity(
  * @property id Stable UUID primary key.
  * @property name Folder display name.
  * @property modified Last modification timestamp for sync.
+ * @property created Creation timestamp used for recently-added sorting.
+ * @property sortOrder User-defined position used for custom sorting.
  */
 @Entity(tableName = "groups")
 data class GroupEntity(
     @PrimaryKey val id: String,
     val name: String,
     val modified: Long,
+    val created: Long = 0L,
+    val sortOrder: Int = 0,
 )
 
 /**
@@ -189,11 +197,13 @@ data class HostKeyEntity(
  *
  * @property connectionId Connection identifier and primary key.
  * @property count Number of completed connections.
+ * @property lastConnected Timestamp of the most recent completed connection.
  */
 @Entity(tableName = "connection_counters")
 data class ConnectionCounterEntity(
     @PrimaryKey val connectionId: String,
     val count: Int,
+    val lastConnected: Long = 0L,
 )
 
 /**

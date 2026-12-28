@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
@@ -45,6 +47,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TextSnippet
@@ -65,25 +68,33 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.rice.ssh.data.AppSettings
 import com.rice.ssh.data.Connection
 import com.rice.ssh.data.ConnectionGroup
 import com.rice.ssh.data.ConnectionType
+import kotlin.math.roundToInt
 import com.rice.ssh.ssh.ParsedConnectionUri
 import com.rice.ssh.ssh.SessionState
 import com.rice.ssh.ssh.TermSession
@@ -130,16 +141,23 @@ fun HomeScreen(
     val groups by vm.groups.collectAsState()
     val memberships by vm.memberships.collectAsState()
     val sessions by vm.sessions.collectAsState()
+    val settings by vm.settings.collectAsState()
+    val lastConnected by vm.lastConnected.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
 
     var quickText by remember { mutableStateOf("") }
     var quickError by remember { mutableStateOf<String?>(null) }
     var quickExpanded by remember { mutableStateOf(true) }
     var overflowOpen by remember { mutableStateOf(false) }
+    var sortMenuOpen by remember { mutableStateOf(false) }
     var collapsedGroups by remember { mutableStateOf(setOf<String>()) }
     var deleteTarget by remember { mutableStateOf<HomeDeleteTarget?>(null) }
     var terminateTarget by remember { mutableStateOf<TermSession?>(null) }
     var newGroupDialog by remember { mutableStateOf(false) }
+    var groupDragOrder by remember { mutableStateOf<List<String>?>(null) }
+    var draggingGroupId by remember { mutableStateOf<String?>(null) }
+    var groupDragAccum by remember { mutableFloatStateOf(0f) }
+    val groupStepPx = with(LocalDensity.current) { 52.dp.toPx() }
 
     fun submitQuick() {
         if (quickText.isBlank()) return
@@ -149,7 +167,27 @@ fun HomeScreen(
 
     val byGroup = remember(memberships) { memberships.groupBy({ it.second }, { it.first }) }
     val groupedIds = remember(memberships) { memberships.map { it.first }.toSet() }
-    val ungrouped = connections.filter { it.id !in groupedIds }
+    val sortMode = settings.hostSortMode
+    val sortedGroups = remember(groups, byGroup, lastConnected, sortMode) {
+        sortGroups(groups, byGroup, lastConnected, sortMode)
+    }
+    val displayedGroups = remember(sortedGroups, groupDragOrder) {
+        val order = groupDragOrder
+        if (order == null) sortedGroups else {
+            val byId = sortedGroups.associateBy { it.id }
+            order.mapNotNull { byId[it] }
+        }
+    }
+    LaunchedEffect(sortedGroups, sortMode, groupDragOrder) {
+        val order = groupDragOrder ?: return@LaunchedEffect
+        if (sortMode == AppSettings.HOST_SORT_CUSTOM && sortedGroups.map { it.id } == order) {
+            groupDragOrder = null
+        }
+    }
+    val ungrouped = remember(connections, groupedIds) { connections.filter { it.id !in groupedIds } }
+    val sortedUngrouped = remember(ungrouped, sortMode, lastConnected) {
+        sortConnections(ungrouped, sortMode, lastConnected)
+    }
     val hasHosts = connections.isNotEmpty() || groups.isNotEmpty()
 
     Scaffold(
@@ -330,7 +368,10 @@ fun HomeScreen(
 
 
             item(key = "hosts-header") {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, top = 4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp),
+                ) {
                     Icon(Icons.Default.Dns, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                     Text(
                         stringResource(R.string.home_hosts),
@@ -338,15 +379,95 @@ fun HomeScreen(
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
+                    Spacer(Modifier.weight(1f))
+                    Box {
+                        IconButton(onClick = { sortMenuOpen = true }) {
+                            Icon(
+                                Icons.Default.Sort,
+                                contentDescription = stringResource(R.string.home_sort),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
+                            val sortOptions = listOf(
+                                AppSettings.HOST_SORT_NAME to R.string.home_sort_name,
+                                AppSettings.HOST_SORT_RECENT_CONNECTED to R.string.home_sort_recent_connected,
+                                AppSettings.HOST_SORT_RECENT_ADDED to R.string.home_sort_recent_added,
+                                AppSettings.HOST_SORT_CUSTOM to R.string.home_sort_custom,
+                            )
+                            sortOptions.forEach { (mode, labelRes) ->
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(labelRes)) },
+                                    leadingIcon = {
+                                        if (sortMode == mode) {
+                                            Icon(Icons.Default.Check, contentDescription = null)
+                                        } else {
+                                            Spacer(Modifier.size(24.dp))
+                                        }
+                                    },
+                                    onClick = {
+                                        sortMenuOpen = false
+                                        groupDragOrder = null
+                                        vm.setHostSortMode(mode)
+                                    },
+                                )
+                            }
+                        }
+                    }
                 }
             }
             if (!hasHosts) {
                 item(key = "empty") { EmptyHosts() }
             } else {
-                groups.forEach { group ->
-                    val items = connections.filter { it.id in byGroup[group.id].orEmpty() }
+                displayedGroups.forEach { group ->
+                    val items = sortConnections(
+                        connections.filter { it.id in byGroup[group.id].orEmpty() },
+                        sortMode,
+                        lastConnected,
+                    )
                     val collapsed = group.id in collapsedGroups
                     item(key = "group-${group.id}") {
+                        val dragModifier = rememberReorderDragModifier(
+                            key = "group-drag-${group.id}",
+                            onStart = {
+                                groupDragOrder = displayedGroups.map { it.id }
+                                draggingGroupId = group.id
+                                groupDragAccum = 0f
+                            },
+                            onDrag = { deltaY ->
+                                val order = groupDragOrder
+                                if (order != null) {
+                                    val from = order.indexOf(group.id)
+                                    if (from >= 0) {
+                                        groupDragAccum += deltaY
+                                        val steps = (groupDragAccum / groupStepPx).roundToInt()
+                                        if (steps != 0) {
+                                            val target = (from + steps).coerceIn(0, order.lastIndex)
+                                            if (target != from) {
+                                                val next = order.toMutableList()
+                                                next.removeAt(from)
+                                                next.add(target, group.id)
+                                                groupDragOrder = next
+                                                groupDragAccum = 0f
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            onEnd = {
+                                draggingGroupId = null
+                                val order = groupDragOrder
+                                if (order != null && order != sortedGroups.map { it.id }) {
+                                    vm.reorderGroups(order)
+                                } else {
+                                    groupDragOrder = null
+                                }
+                            },
+                            onCancel = {
+                                draggingGroupId = null
+                                groupDragOrder = null
+                            },
+                        )
                         GroupHeader(
                             name = group.name,
                             count = items.size,
@@ -356,6 +477,7 @@ fun HomeScreen(
                             },
                             onEdit = { onEditGroup(group.id) },
                             onDelete = { deleteTarget = HomeDeleteTarget.Group(group) },
+                            modifier = dragModifier.alpha(if (draggingGroupId == group.id) 0.6f else 1f),
                         )
                     }
                     if (!collapsed && items.isNotEmpty()) {
@@ -367,18 +489,19 @@ fun HomeScreen(
                                 onForwards = { onOpenPortForwards(it.id) },
                                 onDuplicate = { vm.duplicateConnection(it.id) },
                                 onDelete = { deleteTarget = HomeDeleteTarget.Conn(it) },
+                                onReorder = { vm.reorderConnections(it) },
                             )
                         }
                     }
                 }
 
-                if (ungrouped.isNotEmpty()) {
+                if (sortedUngrouped.isNotEmpty()) {
                     if (groups.isNotEmpty()) {
                         val collapsed = "ungrouped" in collapsedGroups
                         item(key = "ungrouped-header") {
                             GroupHeader(
                                 name = stringResource(R.string.home_ungrouped),
-                                count = ungrouped.size,
+                                count = sortedUngrouped.size,
                                 collapsed = collapsed,
                                 onToggle = {
                                     collapsedGroups = if (collapsed) collapsedGroups - "ungrouped" else collapsedGroups + "ungrouped"
@@ -390,24 +513,26 @@ fun HomeScreen(
                         if (!collapsed) {
                             item(key = "ungrouped-hosts") {
                                 HostGroupCard(
-                                    connections = ungrouped,
+                                    connections = sortedUngrouped,
                                     onConnect = { onOpenTerminal(it.id) },
                                     onEdit = { onEditConnection(it.id) },
                                     onForwards = { onOpenPortForwards(it.id) },
                                     onDuplicate = { vm.duplicateConnection(it.id) },
                                     onDelete = { deleteTarget = HomeDeleteTarget.Conn(it) },
+                                    onReorder = { vm.reorderConnections(it) },
                                 )
                             }
                         }
                     } else {
                         item(key = "all-hosts") {
                             HostGroupCard(
-                                connections = ungrouped,
+                                connections = sortedUngrouped,
                                 onConnect = { onOpenTerminal(it.id) },
                                 onEdit = { onEditConnection(it.id) },
                                 onForwards = { onOpenPortForwards(it.id) },
                                 onDuplicate = { vm.duplicateConnection(it.id) },
                                 onDelete = { deleteTarget = HomeDeleteTarget.Conn(it) },
+                                onReorder = { vm.reorderConnections(it) },
                             )
                         }
                     }
@@ -504,10 +629,11 @@ private fun GroupHeader(
     onToggle: () -> Unit,
     onEdit: (() -> Unit)?,
     onDelete: (() -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(start = 4.dp, end = 0.dp, top = 4.dp, bottom = 0.dp),
+        modifier = modifier.fillMaxWidth().clickable(onClick = onToggle).padding(start = 4.dp, end = 0.dp, top = 4.dp, bottom = 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TonalIcon(
@@ -567,10 +693,26 @@ private fun HostGroupCard(
     onForwards: (Connection) -> Unit,
     onDuplicate: (Connection) -> Unit,
     onDelete: (Connection) -> Unit,
+    onReorder: (List<String>) -> Unit,
 ) {
+    var localOrder by remember { mutableStateOf<List<String>?>(null) }
+    var draggingId by remember { mutableStateOf<String?>(null) }
+    var dragAccum by remember { mutableFloatStateOf(0f) }
+    val rowStepPx = with(LocalDensity.current) { 64.dp.toPx() }
+    val displayed = localOrder?.let { order ->
+        val byId = connections.associateBy { it.id }
+        order.mapNotNull { byId[it] }
+    } ?: connections
+    LaunchedEffect(connections) {
+        val order = localOrder ?: return@LaunchedEffect
+        val currentIds = connections.map { it.id }
+        if (currentIds == order || currentIds.toSet() != order.toSet()) {
+            localOrder = null
+        }
+    }
     RiceCard {
         Column {
-            connections.forEachIndexed { index, conn ->
+            displayed.forEachIndexed { index, conn ->
                 if (index > 0) {
                     HorizontalDivider(
                         modifier = Modifier.padding(start = 68.dp, end = 16.dp),
@@ -578,6 +720,47 @@ private fun HostGroupCard(
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
                     )
                 }
+                val dragModifier = rememberReorderDragModifier(
+                    key = "connection-drag-${conn.id}",
+                    onStart = {
+                        localOrder = displayed.map { it.id }
+                        draggingId = conn.id
+                        dragAccum = 0f
+                    },
+                    onDrag = { deltaY ->
+                        val order = localOrder
+                        if (order != null) {
+                            val from = order.indexOf(conn.id)
+                            if (from >= 0) {
+                                dragAccum += deltaY
+                                val steps = (dragAccum / rowStepPx).roundToInt()
+                                if (steps != 0) {
+                                    val target = (from + steps).coerceIn(0, order.lastIndex)
+                                    if (target != from) {
+                                        val next = order.toMutableList()
+                                        next.removeAt(from)
+                                        next.add(target, conn.id)
+                                        localOrder = next
+                                        dragAccum = 0f
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    onEnd = {
+                        draggingId = null
+                        val order = localOrder
+                        if (order != null && order != connections.map { it.id }) {
+                            onReorder(order)
+                        } else {
+                            localOrder = null
+                        }
+                    },
+                    onCancel = {
+                        draggingId = null
+                        localOrder = null
+                    },
+                )
                 ConnectionRow(
                     conn = conn,
                     onClick = { onConnect(conn) },
@@ -585,6 +768,8 @@ private fun HostGroupCard(
                     onForwards = { onForwards(conn) },
                     onDuplicate = { onDuplicate(conn) },
                     onDelete = { onDelete(conn) },
+                    dragModifier = dragModifier,
+                    dragging = draggingId == conn.id,
                 )
             }
         }
@@ -600,10 +785,16 @@ private fun ConnectionRow(
     onForwards: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
+    dragModifier: Modifier = Modifier,
+    dragging: Boolean = false,
 ) {
     var menu by remember(conn.id) { mutableStateOf(false) }
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+        modifier = Modifier.fillMaxWidth()
+            .alpha(if (dragging) 0.65f else 1f)
+            .then(dragModifier)
+            .clickable(onClick = onClick)
+            .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -661,6 +852,88 @@ fun colorFor(type: ConnectionType): Color = when (type) {
     ConnectionType.MOSH -> Color(0xFF6D4FD8)
     ConnectionType.LOCAL -> Color(0xFF4B5563)
     ConnectionType.TELNET -> Color(0xFFC0560B)
+}
+
+/**
+ * Sorts connections according to the selected host list sort mode.
+ *
+ * Name, recent-connected, and recent-added modes use deterministic name/address tie-breakers.
+ * Custom mode preserves the persisted sort order and treats unset positions as trailing entries.
+ */
+private fun sortConnections(
+    list: List<Connection>,
+    mode: Int,
+    lastConnected: Map<String, Long>,
+): List<Connection> {
+    val byName = compareBy<Connection>({ it.displayName.lowercase() }, { it.address.lowercase() })
+    return when (mode) {
+        AppSettings.HOST_SORT_RECENT_CONNECTED ->
+            list.sortedWith(compareByDescending<Connection> { lastConnected[it.id] ?: 0L }.then(byName))
+        AppSettings.HOST_SORT_RECENT_ADDED ->
+            list.sortedWith(compareByDescending<Connection> { it.created }.then(byName))
+        AppSettings.HOST_SORT_CUSTOM ->
+            list.sortedWith(compareBy<Connection> { if (it.sortOrder > 0) it.sortOrder else Int.MAX_VALUE }.then(byName))
+        else -> list.sortedWith(byName)
+    }
+}
+
+/**
+ * Sorts groups according to the selected host list sort mode.
+ *
+ * Recent-connected uses the newest connection timestamp among each group's members; recent-added
+ * uses the group's creation time; custom mode uses the persisted group sort order.
+ */
+private fun sortGroups(
+    groups: List<ConnectionGroup>,
+    byGroup: Map<String, List<String>>,
+    lastConnected: Map<String, Long>,
+    mode: Int,
+): List<ConnectionGroup> {
+    val byName = compareBy<ConnectionGroup> { it.name.lowercase() }
+    return when (mode) {
+        AppSettings.HOST_SORT_RECENT_CONNECTED ->
+            groups.sortedWith(
+                compareByDescending<ConnectionGroup> { group ->
+                    byGroup[group.id].orEmpty().maxOfOrNull { lastConnected[it] ?: 0L } ?: 0L
+                }.then(byName)
+            )
+        AppSettings.HOST_SORT_RECENT_ADDED ->
+            groups.sortedWith(compareByDescending<ConnectionGroup> { it.created }.then(byName))
+        AppSettings.HOST_SORT_CUSTOM ->
+            groups.sortedWith(compareBy<ConnectionGroup> { if (it.sortOrder > 0) it.sortOrder else Int.MAX_VALUE }.then(byName))
+        else -> groups.sortedWith(byName)
+    }
+}
+
+/**
+ * Builds a pointer-input modifier that starts a drag after a long press and reports vertical deltas.
+ *
+ * The callback lambdas are wrapped in [rememberUpdatedState] so recompositions during an active
+ * drag never restart or cancel the gesture detector.
+ */
+@Composable
+private fun rememberReorderDragModifier(
+    key: Any?,
+    onStart: () -> Unit,
+    onDrag: (Float) -> Unit,
+    onEnd: () -> Unit,
+    onCancel: () -> Unit,
+): Modifier {
+    val start by rememberUpdatedState(onStart)
+    val drag by rememberUpdatedState(onDrag)
+    val end by rememberUpdatedState(onEnd)
+    val cancel by rememberUpdatedState(onCancel)
+    return Modifier.pointerInput(key) {
+        detectDragGesturesAfterLongPress(
+            onDragStart = { start() },
+            onDrag = { change, dragAmount ->
+                change.consume()
+                drag(dragAmount.y)
+            },
+            onDragEnd = { end() },
+            onDragCancel = { cancel() },
+        )
+    }
 }
 
 @Composable

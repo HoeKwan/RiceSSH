@@ -27,6 +27,10 @@ interface ConnectionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: ConnectionEntity)
 
+    @Query("UPDATE connections SET sortOrder = :sortOrder, modified = :modified WHERE id = :id")
+    /** Updates the custom display position and modification timestamp of one connection. */
+    suspend fun updateSortOrder(id: String, sortOrder: Int, modified: Long)
+
     @Query("DELETE FROM connections WHERE id = :id")
     suspend fun deleteById(id: String)
 }
@@ -51,6 +55,10 @@ interface GroupDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: GroupEntity)
+
+    @Query("UPDATE groups SET sortOrder = :sortOrder, modified = :modified WHERE id = :id")
+    /** Updates the custom display position and modification timestamp of one group. */
+    suspend fun updateSortOrder(id: String, sortOrder: Int, modified: Long)
 
     @Query("DELETE FROM groups WHERE id = :id")
     suspend fun deleteById(id: String)

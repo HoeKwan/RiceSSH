@@ -3,6 +3,7 @@ package com.rice.ssh.ui.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rice.ssh.AppContainer
+import com.rice.ssh.data.AppSettings
 import com.rice.ssh.data.Connection
 import com.rice.ssh.data.ConnectionGroup
 import com.rice.ssh.data.ConnectionType
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -36,6 +38,13 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     /** Connection-to-group membership pairs. */
     val memberships: StateFlow<List<Pair<String, String>>> = container.connectionRepo.memberships
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    /** Device-local settings snapshot including the selected host sort mode. */
+    val settings: StateFlow<AppSettings> = container.prefs.settings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
+    /** Most recent successful connection timestamp keyed by connection ID. */
+    val lastConnected: StateFlow<Map<String, Long>> = container.connectionRepo.counters
+        .map { list -> list.associate { it.connectionId to it.lastConnected } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -104,6 +113,39 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
             container.connectionRepo.saveGroup(ConnectionGroup(name = trimmed))
+        }
+    }
+
+    /**
+     * Persists the selected host list sort mode.
+     *
+     * @param mode One of the `HOST_SORT_*` constants defined on [AppSettings].
+     */
+    fun setHostSortMode(mode: Int) {
+        viewModelScope.launch { container.prefs.setHostSortMode(mode) }
+    }
+
+    /**
+     * Persists a manually dragged connection order and switches to custom sorting.
+     *
+     * @param orderedIds Connection IDs in their new display order.
+     */
+    fun reorderConnections(orderedIds: List<String>) {
+        viewModelScope.launch {
+            container.connectionRepo.reorderConnections(orderedIds)
+            container.prefs.setHostSortMode(AppSettings.HOST_SORT_CUSTOM)
+        }
+    }
+
+    /**
+     * Persists a manually dragged group order and switches to custom sorting.
+     *
+     * @param orderedIds Group IDs in their new display order.
+     */
+    fun reorderGroups(orderedIds: List<String>) {
+        viewModelScope.launch {
+            container.connectionRepo.reorderGroups(orderedIds)
+            container.prefs.setHostSortMode(AppSettings.HOST_SORT_CUSTOM)
         }
     }
 }

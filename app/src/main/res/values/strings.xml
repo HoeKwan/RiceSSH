@@ -50,6 +50,11 @@
     <string name="home_quick_example">e.g. root@192.168.1.1:22</string>
     <string name="home_sessions">Sessions</string>
     <string name="home_hosts">Hosts</string>
+    <string name="home_sort">Sort hosts</string>
+    <string name="home_sort_name">Name</string>
+    <string name="home_sort_recent_connected">Recently connected</string>
+    <string name="home_sort_recent_added">Recently added</string>
+    <string name="home_sort_custom">Custom</string>
     <string name="home_ungrouped">Ungrouped</string>
     <string name="home_delete_host">Delete host</string>
     <string name="home_delete_host_confirm">Delete “%1$s”? Its port forwards will also be deleted.</string>

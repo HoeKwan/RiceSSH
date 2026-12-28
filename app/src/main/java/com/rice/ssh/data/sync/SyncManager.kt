@@ -76,6 +76,7 @@ data class SyncSettingsBlob(
  * @property collections Encrypted item lists keyed by collection name.
  * @property memberships Pairs of `(connectionId, groupId)` included in the snapshot.
  * @property counters Connection usage counts keyed by connection ID.
+ * @property lastConnected Most recent successful connection timestamps keyed by connection ID.
  * @property settings Optional encrypted settings snapshot for cross-device appearance sync.
  */
 @Serializable
@@ -85,6 +86,7 @@ data class SyncEnvelope(
     val collections: Map<String, List<SyncItem>> = emptyMap(),
     val memberships: List<List<String>> = emptyList(),
     val counters: Map<String, Int> = emptyMap(),
+    val lastConnected: Map<String, Long> = emptyMap(),
     val settings: SyncSettingsBlob? = null,
 )
 
@@ -100,11 +102,17 @@ data class ConnectionPayload(
     val snippetId: String? = null,
     val moshCommand: String? = null,
     val backspaceMode: Int = 0,
+    val created: Long = 0,
+    val sortOrder: Int = 0,
 )
 
 @Serializable
 /** Plaintext payload serialized inside an encrypted folder [SyncItem]. */
-data class GroupPayload(val name: String = "")
+data class GroupPayload(
+    val name: String = "",
+    val created: Long = 0,
+    val sortOrder: Int = 0,
+)
 
 /**
  * Plaintext identity payload before per-item encryption.
@@ -319,11 +327,39 @@ class SyncManager(
             remote = remoteConn,
             tombstones = tombstones,
             decode = { item -> json.decodeFromString<ConnectionPayload>(crypto.decryptWithPassphrase(item.payload, pass)).let { p ->
-                ConnectionEntity(item.id, p.nickname, p.address, p.port, p.type, p.identityId, p.viaId, p.snippetId, p.moshCommand, p.backspaceMode, item.modified)
+                ConnectionEntity(
+                    id = item.id,
+                    nickname = p.nickname,
+                    address = p.address,
+                    port = p.port,
+                    type = p.type,
+                    identityId = p.identityId,
+                    viaId = p.viaId,
+                    snippetId = p.snippetId,
+                    moshCommand = p.moshCommand,
+                    backspaceMode = p.backspaceMode,
+                    modified = item.modified,
+                    created = if (p.created > 0L) p.created else item.modified,
+                    sortOrder = p.sortOrder,
+                )
             } },
             encode = { entity ->
                 val e = entity as ConnectionEntity
-                json.encodeToString(ConnectionPayload(e.nickname, e.address, e.port, e.type, e.identityId, e.viaId, e.snippetId, e.moshCommand, e.backspaceMode))
+                json.encodeToString(
+                    ConnectionPayload(
+                        nickname = e.nickname,
+                        address = e.address,
+                        port = e.port,
+                        type = e.type,
+                        identityId = e.identityId,
+                        viaId = e.viaId,
+                        snippetId = e.snippetId,
+                        moshCommand = e.moshCommand,
+                        backspaceMode = e.backspaceMode,
+                        created = e.created,
+                        sortOrder = e.sortOrder,
+                    )
+                )
             },
             applyLocal = { entity -> connections.upsertRaw(entity as ConnectionEntity) },
             deleteLocal = { id -> connections.deleteRaw(id) },
@@ -338,8 +374,20 @@ class SyncManager(
             localModels = localGroups,
             remote = remoteGroups,
             tombstones = tombstones,
-            decode = { item -> val p = json.decodeFromString<GroupPayload>(crypto.decryptWithPassphrase(item.payload, pass)); GroupEntity(item.id, p.name, item.modified) },
-            encode = { entity -> json.encodeToString(GroupPayload((entity as GroupEntity).name)) },
+            decode = { item ->
+                val p = json.decodeFromString<GroupPayload>(crypto.decryptWithPassphrase(item.payload, pass))
+                GroupEntity(
+                    id = item.id,
+                    name = p.name,
+                    modified = item.modified,
+                    created = if (p.created > 0L) p.created else item.modified,
+                    sortOrder = p.sortOrder,
+                )
+            },
+            encode = { entity ->
+                val e = entity as GroupEntity
+                json.encodeToString(GroupPayload(e.name, e.created, e.sortOrder))
+            },
             applyLocal = { entity -> connections.upsertGroupRaw(entity as GroupEntity) },
             deleteLocal = { id -> connections.deleteGroupRaw(id) },
         )
@@ -475,11 +523,24 @@ class SyncManager(
         val mergedMemberships = localMemberships + remoteMemberships
         connections.replaceMemberships(mergedMemberships.map { MembershipEntity(it[0], it[1]) })
 
-        val localCounters = connections.rawCounters().filter { it.connectionId in connectionIdsAfter }.associate { it.connectionId to it.count }
-        val mergedCounters = (localCounters.keys + remoteEnvelope.counters.keys).filter { it in connectionIdsAfter }.associateWith { id ->
-            maxOf(localCounters[id] ?: 0, remoteEnvelope.counters[id] ?: 0)
+        val localCounters = connections.rawCounters().filter { it.connectionId in connectionIdsAfter }.associateBy { it.connectionId }
+        val counterIds = (localCounters.keys + remoteEnvelope.counters.keys + remoteEnvelope.lastConnected.keys)
+            .filter { it in connectionIdsAfter }
+        val mergedCounters = counterIds.associateWith { id ->
+            maxOf(localCounters[id]?.count ?: 0, remoteEnvelope.counters[id] ?: 0)
         }
-        mergedCounters.forEach { (id, count) -> connections.upsertCounterRaw(ConnectionCounterEntity(id, count)) }
+        val mergedLastConnected = counterIds.associateWith { id ->
+            maxOf(localCounters[id]?.lastConnected ?: 0L, remoteEnvelope.lastConnected[id] ?: 0L)
+        }
+        counterIds.forEach { id ->
+            connections.upsertCounterRaw(
+                ConnectionCounterEntity(
+                    connectionId = id,
+                    count = mergedCounters[id] ?: 0,
+                    lastConnected = mergedLastConnected[id] ?: 0L,
+                )
+            )
+        }
 
 
         val localSettings = prefs.current()
@@ -504,6 +565,7 @@ class SyncManager(
             collections = mergedCollections,
             memberships = mergedMemberships.sortedWith(compareBy({ it[0] }, { it[1] })),
             counters = mergedCounters,
+            lastConnected = mergedLastConnected,
             settings = mergedSettings,
         )
         val jsonBytes = json.encodeToString(mergedEnvelope).toByteArray(Charsets.UTF_8)
