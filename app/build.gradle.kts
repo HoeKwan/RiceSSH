@@ -17,8 +17,8 @@ android {
         applicationId = "com.rice.ssh"
         minSdk = 26
         targetSdk = 37
-        versionCode = 6
-        versionName = "1.0.3"
+        versionCode = 7
+        versionName = "1.0.4-pre.1"
     }
 
     signingConfigs {
@@ -92,6 +92,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.foundation:foundation-layout")
+    implementation("sh.calvin.reorderable:reorderable:2.4.3")
 
     implementation("androidx.datastore:datastore-preferences:1.1.7")
     implementation("androidx.room:room-runtime:2.8.4")
