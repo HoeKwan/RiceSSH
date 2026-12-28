@@ -66,6 +66,16 @@ class LanDiscoveryManager(context: Context) {
     /** Whether service discovery is actively listening. */
     val scanning: StateFlow<Boolean> = _scanning
 
+    private val mdnsScanner = MdnsSshScanner(appContext) { hosts ->
+        handler.post {
+            if (desired) {
+                mdnsHosts = hosts
+                publish()
+            }
+        }
+    }
+    private var mdnsHosts: List<DiscoveredSshHost> = emptyList()
+
     private var discoveryListener: NsdManager.DiscoveryListener? = null
     private var resolveListener: NsdManager.ResolveListener? = null
     private var resolving = false
@@ -97,13 +107,15 @@ class LanDiscoveryManager(context: Context) {
 
     private fun startInternal() {
         if (discoveryListener != null) return
+        mdnsScanner.start()
         val nm = nsdManager
         if (nm == null) {
-            _scanning.value = false
+            _scanning.value = true
             return
         }
         val gen = ++generation
         found.clear()
+        mdnsHosts = emptyList()
         _hosts.value = emptyList()
         resolveQueue.clear()
         resolving = false
@@ -170,6 +182,8 @@ class LanDiscoveryManager(context: Context) {
 
     private fun stopInternal() {
         generation++
+        mdnsScanner.stop()
+        mdnsHosts = emptyList()
         val listener = discoveryListener
         discoveryListener = null
         resolveListener = null
@@ -182,7 +196,7 @@ class LanDiscoveryManager(context: Context) {
             }
         }
         _scanning.value = false
-        if (found.isNotEmpty()) {
+        if (found.isNotEmpty() || _hosts.value.isNotEmpty()) {
             found.clear()
             _hosts.value = emptyList()
         }
@@ -245,7 +259,14 @@ class LanDiscoveryManager(context: Context) {
     }
 
     private fun publish() {
-        _hosts.value = found.values.sortedWith(compareBy({ it.displayName.lowercase() }, { it.address }))
+        val merged = LinkedHashMap<String, DiscoveredSshHost>()
+        for (host in mdnsHosts) {
+            merged["${host.address.lowercase()}|${host.port}"] = host
+        }
+        for (host in found.values) {
+            merged["${host.address.lowercase()}|${host.port}"] = host
+        }
+        _hosts.value = merged.values.sortedWith(compareBy({ it.displayName.lowercase() }, { it.address }))
     }
 
     private fun serviceKey(name: String): String = name.trim().trimEnd('.').lowercase()

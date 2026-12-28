@@ -5,6 +5,9 @@ import com.rice.ssh.R
 import com.rice.ssh.ui.common.connectionSubtitle
 import com.rice.ssh.ui.common.connectionTypeLabel
 
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -98,6 +101,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.rice.ssh.data.AppSettings
 import com.rice.ssh.data.Connection
 import com.rice.ssh.data.ConnectionGroup
@@ -177,9 +184,27 @@ fun HomeScreen(
     var connectionDragging by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(settingsLoaded, settings.lanDiscoveryEnabled) {
         if (!settingsLoaded) return@LaunchedEffect
-        if (settings.lanDiscoveryEnabled) vm.startLanDiscovery() else vm.stopLanDiscovery()
+        if (settings.lanDiscoveryEnabled && hasLocalNetworkPermission(context)) {
+            vm.startLanDiscovery()
+        } else {
+            vm.stopLanDiscovery()
+        }
+    }
+    DisposableEffect(lifecycleOwner, settingsLoaded, settings.lanDiscoveryEnabled) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && settingsLoaded) {
+                if (!settings.lanDiscoveryEnabled) {
+                    vm.stopLanDiscovery()
+                } else if (hasLocalNetworkPermission(context)) {
+                    vm.restartLanDiscovery()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     DisposableEffect(Unit) {
         onDispose { vm.stopLanDiscovery() }
@@ -1148,6 +1173,12 @@ private fun SessionRow(
         }
     }
 }
+
+/** Returns true when the app may use local-network sockets/multicast on this Android version. */
+private fun hasLocalNetworkPermission(context: Context): Boolean =
+    Build.VERSION.SDK_INT < 37 ||
+        ContextCompat.checkSelfPermission(context, "android.permission.ACCESS_LOCAL_NETWORK") ==
+        PackageManager.PERMISSION_GRANTED
 
 @Composable
 /** Card listing SSH servers discovered on the local network via mDNS. */
