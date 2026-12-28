@@ -138,12 +138,13 @@ data class SshKeyEntity(
  * Room persistence model for a user-created reusable command or script.
  *
  * Built-in commands live in [com.rice.ssh.data.CommandCatalog]; this table only stores custom
- * entries. The legacy usage counter was removed because usage statistics are no longer tracked.
+ * entries. Uncategorized entries store a blank category identifier.
  *
  * @property id Stable UUID primary key.
  * @property name Command or script display name.
  * @property content Command or script body.
- * @property categoryId Identifier of the owning category.
+ * @property categoryId Owning category identifier, or blank when uncategorized.
+ * @property kind Persisted [com.rice.ssh.data.CommandKind] integer.
  * @property modified Last modification timestamp for sync.
  */
 @Entity(tableName = "snippets")
@@ -151,8 +152,27 @@ data class SnippetEntity(
     @PrimaryKey val id: String,
     val name: String,
     val content: String,
-    val categoryId: String = com.rice.ssh.data.CUSTOM_COMMAND_CATEGORY_ID,
+    val categoryId: String = com.rice.ssh.data.UNCATEGORIZED_COMMAND_CATEGORY_ID,
+    val kind: Int = 0,
     val modified: Long,
+)
+
+/**
+ * Room persistence model for a user-created command category.
+ *
+ * Built-in categories are defined in [com.rice.ssh.data.CommandCatalog] and never stored here.
+ *
+ * @property id Stable UUID primary key.
+ * @property name User-visible category name.
+ * @property sortOrder User-defined ordering position.
+ * @property modified Last modification timestamp for sync.
+ */
+@Entity(tableName = "command_categories")
+data class CommandCategoryEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val sortOrder: Int = 0,
+    val modified: Long = 0L,
 )
 
 /**

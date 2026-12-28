@@ -7,19 +7,21 @@ import com.rice.ssh.data.db.ConnectionEntity
 import com.rice.ssh.data.db.DeletedItemEntity
 import com.rice.ssh.data.db.GroupEntity
 import com.rice.ssh.data.db.IdentityEntity
+import com.rice.ssh.data.db.CommandCategoryEntity
 import com.rice.ssh.data.db.MembershipEntity
 import com.rice.ssh.data.db.PortForwardEntity
 import com.rice.ssh.data.db.SnippetEntity
 import com.rice.ssh.data.db.SshKeyEntity
 import com.rice.ssh.data.AppPrefs
 import com.rice.ssh.data.AppSettings
+import com.rice.ssh.data.COL_COMMAND_CATEGORIES
 import com.rice.ssh.data.COL_CONNECTIONS
 import com.rice.ssh.data.COL_GROUPS
 import com.rice.ssh.data.COL_IDENTITIES
 import com.rice.ssh.data.COL_PORT_FORWARDS
 import com.rice.ssh.data.COL_SNIPPETS
 import com.rice.ssh.data.COL_SSH_KEYS
-import com.rice.ssh.data.CUSTOM_COMMAND_CATEGORY_ID
+import com.rice.ssh.data.UNCATEGORIZED_COMMAND_CATEGORY_ID
 import com.rice.ssh.data.CryptoManager
 import com.rice.ssh.data.decodeCommandCategoryIds
 import com.rice.ssh.data.encodeCommandCategoryIds
@@ -155,7 +157,15 @@ data class SshKeyPayload(
 data class SnippetPayload(
     val name: String = "",
     val content: String = "",
-    val categoryId: String = CUSTOM_COMMAND_CATEGORY_ID,
+    val categoryId: String = UNCATEGORIZED_COMMAND_CATEGORY_ID,
+    val kind: Int = 0,
+)
+
+@Serializable
+/** Plaintext user-created command category payload before per-item encryption. */
+data class CommandCategoryPayload(
+    val name: String = "",
+    val sortOrder: Int = 0,
 )
 
 @Serializable
@@ -318,6 +328,7 @@ class SyncManager(
         val localIdentities = identities.rawAll().associateBy { it.id }
         val localSshKeys = sshKeys.rawAll().associateBy { it.id }
         val localSnippets = snippets.rawAll().associateBy { it.id }
+        val localCategories = snippets.rawCategories().associateBy { it.id }
         val localForwards = portForwards.rawAll().associateBy { it.id }
 
         val mergedCollections = HashMap<String, List<SyncItem>>()
@@ -400,6 +411,27 @@ class SyncManager(
         mergedCollections[COL_GROUPS] = groupResult
 
 
+        val remoteCategories = remoteEnvelope.collections[COL_COMMAND_CATEGORIES].orEmpty().associateBy { it.id }
+        val categoryResult = mergeCollection(
+            collection = COL_COMMAND_CATEGORIES,
+            local = localCategories.mapValues { SyncItem(it.key, it.value.modified) },
+            localModels = localCategories,
+            remote = remoteCategories,
+            tombstones = tombstones,
+            decode = { item ->
+                val p = json.decodeFromString<CommandCategoryPayload>(crypto.decryptWithPassphrase(item.payload, pass))
+                CommandCategoryEntity(item.id, p.name, p.sortOrder, item.modified)
+            },
+            encode = { entity ->
+                val e = entity as CommandCategoryEntity
+                json.encodeToString(CommandCategoryPayload(e.name, e.sortOrder))
+            },
+            applyLocal = { entity -> snippets.upsertCategoryRaw(entity as CommandCategoryEntity) },
+            deleteLocal = { id -> snippets.deleteCategoryRaw(id) },
+        )
+        mergedCollections[COL_COMMAND_CATEGORIES] = categoryResult
+
+
         val remoteSnippets = remoteEnvelope.collections[COL_SNIPPETS].orEmpty().associateBy { it.id }
         val snippetResult = mergeCollection(
             collection = COL_SNIPPETS,
@@ -409,11 +441,22 @@ class SyncManager(
             tombstones = tombstones,
             decode = { item ->
                 val p = json.decodeFromString<SnippetPayload>(crypto.decryptWithPassphrase(item.payload, pass))
-                SnippetEntity(item.id, p.name, p.content, p.categoryId.ifBlank { CUSTOM_COMMAND_CATEGORY_ID }, item.modified)
+                SnippetEntity(
+                    id = item.id,
+                    name = p.name,
+                    content = p.content,
+                    categoryId = if (p.categoryId.isBlank() || p.categoryId == "custom") {
+                        UNCATEGORIZED_COMMAND_CATEGORY_ID
+                    } else {
+                        p.categoryId
+                    },
+                    kind = p.kind,
+                    modified = item.modified,
+                )
             },
             encode = { entity ->
                 val e = entity as SnippetEntity
-                json.encodeToString(SnippetPayload(e.name, e.content, e.categoryId))
+                json.encodeToString(SnippetPayload(e.name, e.content, e.categoryId, e.kind))
             },
             applyLocal = { entity -> snippets.upsertRaw(entity as SnippetEntity) },
             deleteLocal = { id -> snippets.deleteRaw(id) },

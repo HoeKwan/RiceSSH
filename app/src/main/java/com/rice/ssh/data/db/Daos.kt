@@ -179,6 +179,31 @@ interface SnippetDao {
 }
 
 /**
+ * Room data-access object for user-created command categories.
+ *
+ * Built-in categories are defined in [com.rice.ssh.data.CommandCatalog] and are never stored in
+ * this table. Rows are ordered by their user-defined sort index and name.
+ */
+@Dao
+interface CommandCategoryDao {
+    @Query("SELECT * FROM command_categories ORDER BY sortOrder, name COLLATE NOCASE")
+    /** Observes user-created categories in display order. */
+    fun observeAll(): Flow<List<CommandCategoryEntity>>
+
+    @Query("SELECT * FROM command_categories ORDER BY sortOrder, name COLLATE NOCASE")
+    suspend fun getAll(): List<CommandCategoryEntity>
+
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM command_categories")
+    suspend fun maxSortOrder(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: CommandCategoryEntity)
+
+    @Query("DELETE FROM command_categories WHERE id = :id")
+    suspend fun deleteById(id: String)
+}
+
+/**
  * Room data-access object for SSH port-forward rules.
  *
  * Results are ordered by name. Deleting a connection can remove all of its rules through

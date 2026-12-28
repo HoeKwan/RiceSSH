@@ -47,6 +47,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.filled.BrightnessHigh
 import androidx.compose.material.icons.filled.Close
@@ -56,6 +57,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Keyboard
@@ -124,11 +126,13 @@ import com.rice.ssh.AppContainer
 import com.rice.ssh.R
 import com.rice.ssh.RiceApp
 import com.rice.ssh.data.CommandCatalog
+import com.rice.ssh.data.CommandCategory
 import com.rice.ssh.data.CommandEntry
+import com.rice.ssh.data.CommandKind
 import com.rice.ssh.data.Connection
 import com.rice.ssh.data.ConnectionType
 import com.rice.ssh.data.ForwardMode
-import com.rice.ssh.data.CUSTOM_COMMAND_CATEGORY_ID
+import com.rice.ssh.data.UNCATEGORIZED_COMMAND_CATEGORY_ID
 import com.rice.ssh.data.AppSettings
 import com.rice.ssh.data.SecretEdit
 import com.rice.ssh.data.sync.WebDavException
@@ -230,6 +234,10 @@ class TerminalViewModel(private val container: AppContainer, private val arg: St
     var prompt by mutableStateOf<PromptRequest?>(null)
     /** Enabled command and script entries available from the terminal menu. */
     var commandEntries by mutableStateOf<List<CommandEntry>>(emptyList())
+    /** Assigned and enabled categories shown at the top level of the command menu. */
+    var commandCategories by mutableStateOf<List<CommandCategory>>(emptyList())
+    /** All user-created categories used to resolve localized category names. */
+    var customCategories by mutableStateOf<List<CommandCategory>>(emptyList())
 
     /** Main-thread handler used to marshal blocking prompter callbacks. */
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -529,20 +537,34 @@ class TerminalViewModel(private val container: AppContainer, private val arg: St
     fun refreshCommands() {
         viewModelScope.launch {
             val custom = container.snippetRepo.all()
+            val customCategoryRows = container.snippetRepo.allCustomCategories()
             val settings = container.prefs.current()
             val assigned = session?.connection?.snippetCategories.orEmpty()
+            customCategories = customCategoryRows
             val customEntries = custom.map { snippet ->
                 CommandEntry(
                     id = snippet.id,
                     name = snippet.name,
                     content = snippet.content,
-                    categoryId = snippet.categoryId.ifBlank { CUSTOM_COMMAND_CATEGORY_ID },
+                    categoryId = snippet.categoryId,
+                    kind = snippet.kind,
                     builtIn = false,
                 )
             }
+            val disabled = settings.disabledCommandCategories
+            val availableCategories = CommandCatalog.combinedCategories(customCategoryRows)
+            commandCategories = availableCategories.filter { category ->
+                category.id in assigned && category.id !in disabled
+            }
+            val existingCategoryIds = availableCategories.mapTo(HashSet()) { it.id }
             commandEntries = (CommandCatalog.builtInEntries() + customEntries).filter { entry ->
-                entry.categoryId !in settings.disabledCommandCategories &&
-                    entry.categoryId in assigned
+                val categoryId = entry.categoryId
+                when {
+                    categoryId.isBlank() -> true
+                    categoryId !in existingCategoryIds -> false
+                    categoryId in disabled -> false
+                    else -> categoryId in assigned
+                }
             }
         }
     }
@@ -590,6 +612,7 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
     var latchTick by remember { mutableIntStateOf(0) }
     var menuOpen by remember { mutableStateOf(false) }
     var snippetsOpen by remember { mutableStateOf(false) }
+    var selectedCategoryId by remember { mutableStateOf<String?>(null) }
     var exitDialog by remember { mutableStateOf(false) }
     var selectionText by remember { mutableStateOf<String?>(null) }
     var selecting by remember { mutableStateOf(false) }
@@ -791,7 +814,7 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
                                 terminalView = tv
                                 tv.onLatchChanged = { latchTick++ }
                                 tv.onInput = { bytes -> s.transport.write(bytes) }
-                                tv.onLongPress = { menuOpen = true; vm.refreshCommands() }
+                                tv.onLongPress = { menuOpen = true; selectedCategoryId = null; vm.refreshCommands() }
                                 tv.onSingleTap = { if (imeVisible) keyBarVisible = !keyBarVisible }
                                 tv.onSelectionChanged = { active, phase ->
                                     selecting = active
@@ -994,12 +1017,20 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
 
 
     if (menuOpen) {
+        val terminalMenuTitle = stringResource(R.string.term_terminal_menu)
+        val commandMenuTitle = stringResource(R.string.sn_title)
+        val selectedCategoryForTitle = selectedCategoryId
+        val dialogTitle = when {
+            !snippetsOpen -> terminalMenuTitle
+            selectedCategoryForTitle != null -> CommandCatalog.categoryName(selectedCategoryForTitle, chinese, vm.customCategories)
+            else -> commandMenuTitle
+        }
         RiceDialog(
             icon = if (snippetsOpen) Icons.Default.TextSnippet else Icons.Default.MoreVert,
-            title = stringResource(if (snippetsOpen) R.string.sn_title else R.string.term_terminal_menu),
-            onDismissRequest = { menuOpen = false; snippetsOpen = false },
+            title = dialogTitle,
+            onDismissRequest = { menuOpen = false; snippetsOpen = false; selectedCategoryId = null },
             confirmButton = {
-                TextButton(onClick = { menuOpen = false; snippetsOpen = false }) { Text(stringResource(R.string.common_close)) }
+                TextButton(onClick = { menuOpen = false; snippetsOpen = false; selectedCategoryId = null }) { Text(stringResource(R.string.common_close)) }
             },
         ) {
             Column(
@@ -1027,7 +1058,10 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
                         }
                         menuOpen = false
                     }
-                    MenuAction(stringResource(R.string.sn_title), icon = Icons.Default.TextSnippet) { snippetsOpen = true }
+                    MenuAction(stringResource(R.string.sn_title), icon = Icons.Default.TextSnippet) {
+                        snippetsOpen = true
+                        selectedCategoryId = null
+                    }
                     MenuAction(stringResource(R.string.term_save_transcript), icon = Icons.Default.Save) {
                         if (s != null && terminalView != null) {
                             pendingTranscript = terminalView?.copyTranscript() ?: ""
@@ -1046,42 +1080,83 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
                         menuOpen = false
                     }
                 } else {
-                    MenuAction(stringResource(R.string.common_return), icon = Icons.AutoMirrored.Filled.ArrowBack) { snippetsOpen = false }
-                    if (vm.commandEntries.isEmpty()) {
-                        Text(
-                            stringResource(R.string.sn_empty),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
-                        )
-                    }
-                    vm.commandEntries.groupBy { it.categoryId }.forEach { (categoryId, entries) ->
-                        Text(
-                            CommandCatalog.categoryName(categoryId, chinese),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 4.dp),
-                        )
-                        entries.forEach { entry ->
-                            Row(
-                                Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable {
-                                    vm.runCommand(entry)
-                                    snippetsOpen = false
-                                    menuOpen = false
-                                }.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        entry.displayName.ifBlank { stringResource(R.string.sn_unnamed) },
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                    Text(
-                                        entry.content,
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                    )
+                    val activeCategoryId = selectedCategoryId
+                    if (activeCategoryId == null) {
+                        MenuAction(stringResource(R.string.common_return), icon = Icons.AutoMirrored.Filled.ArrowBack) {
+                            snippetsOpen = false
+                        }
+                        val uncategorized = vm.commandEntries.filter { it.categoryId.isBlank() }
+                        if (vm.commandCategories.isEmpty() && uncategorized.isEmpty()) {
+                            CommandEmptyMessage(stringResource(R.string.cmd_none))
+                        } else {
+                            vm.commandCategories.forEach { category ->
+                                val entries = vm.commandEntries.filter { it.categoryId == category.id }
+                                val commandCount = entries.count { it.kind == CommandKind.COMMAND }
+                                val scriptCount = entries.count { it.kind == CommandKind.SCRIPT }
+                                Row(
+                                    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+                                        .clickable { selectedCategoryId = category.id }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            CommandCatalog.categoryName(category.id, chinese, vm.customCategories),
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                        Text(
+                                            stringResource(R.string.cmd_category_counts, commandCount, scriptCount),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                                }
+                            }
+                            if (uncategorized.isNotEmpty()) {
+                                CommandSectionLabel(CommandCatalog.categoryName("", chinese))
+                                uncategorized.forEach { entry ->
+                                    CommandMenuRow(entry = entry, showKind = true) {
+                                        vm.runCommand(entry)
+                                        snippetsOpen = false
+                                        selectedCategoryId = null
+                                        menuOpen = false
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        MenuAction(stringResource(R.string.common_return), icon = Icons.AutoMirrored.Filled.ArrowBack) {
+                            selectedCategoryId = null
+                        }
+                        val entries = vm.commandEntries.filter { it.categoryId == activeCategoryId }
+                        val commands = entries.filter { it.kind == CommandKind.COMMAND }
+                        val scripts = entries.filter { it.kind == CommandKind.SCRIPT }
+                        if (entries.isEmpty()) {
+                            CommandEmptyMessage(stringResource(R.string.cmd_none))
+                        } else {
+                            if (commands.isNotEmpty()) {
+                                CommandSectionLabel(stringResource(R.string.cmd_kind_command))
+                                commands.forEach { entry ->
+                                    CommandMenuRow(entry = entry, showKind = false) {
+                                        vm.runCommand(entry)
+                                        snippetsOpen = false
+                                        selectedCategoryId = null
+                                        menuOpen = false
+                                    }
+                                }
+                            }
+                            if (scripts.isNotEmpty()) {
+                                CommandSectionLabel(stringResource(R.string.cmd_kind_script))
+                                scripts.forEach { entry ->
+                                    CommandMenuRow(entry = entry, showKind = false) {
+                                        vm.runCommand(entry)
+                                        snippetsOpen = false
+                                        selectedCategoryId = null
+                                        menuOpen = false
+                                    }
                                 }
                             }
                         }
@@ -1136,6 +1211,68 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
     }
 }
 
+
+@Composable
+/** Section caption inside the command and script menu dialog. */
+private fun CommandSectionLabel(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+/** Centered empty-state text inside the command menu dialog. */
+private fun CommandEmptyMessage(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 16.dp),
+        textAlign = TextAlign.Center,
+    )
+}
+
+@Composable
+/** Clickable command or script row shown inside the terminal menu dialog. */
+private fun CommandMenuRow(
+    entry: CommandEntry,
+    showKind: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    entry.displayName.ifBlank { stringResource(R.string.sn_unnamed) },
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (showKind) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        stringResource(if (entry.kind == CommandKind.SCRIPT) R.string.cmd_kind_script else R.string.cmd_kind_command),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            Text(
+                entry.content,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+    }
+}
 
 @Composable
 /** Clickable row inside the terminal menu dialog with optional icon and tint. */

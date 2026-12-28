@@ -15,12 +15,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         IdentityEntity::class,
         SshKeyEntity::class,
         SnippetEntity::class,
+        CommandCategoryEntity::class,
         PortForwardEntity::class,
         HostKeyEntity::class,
         ConnectionCounterEntity::class,
         DeletedItemEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = false,
 )
 /**
@@ -30,7 +31,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * port forwards, host keys, usage counters, and sync tombstones. Schema changes are applied
  * through explicit migrations so user data is preserved across released versions.
  *
- * Schema version: 6.
+ * Schema version: 7.
  */
 abstract class RiceDatabase : RoomDatabase() {
     /** Returns data-access methods for saved connections. */
@@ -45,6 +46,8 @@ abstract class RiceDatabase : RoomDatabase() {
     abstract fun sshKeyDao(): SshKeyDao
     /** Returns data-access methods for command scripts. */
     abstract fun snippetDao(): SnippetDao
+    /** Returns data-access methods for user-created command categories. */
+    abstract fun commandCategoryDao(): CommandCategoryDao
     /** Returns data-access methods for port-forward rules. */
     abstract fun portForwardDao(): PortForwardDao
     /** Returns data-access methods for trusted host keys. */
@@ -100,6 +103,29 @@ abstract class RiceDatabase : RoomDatabase() {
         }
 
         /**
+         * Adds custom command categories and command/script type metadata.
+         *
+         * The obsolete built-in `custom` category identifier is converted to the blank
+         * uncategorized identifier so existing user-created entries remain uncategorized by
+         * default and appear directly in the terminal menu.
+         */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE snippets ADD COLUMN kind INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE snippets SET categoryId = '' WHERE categoryId = 'custom'")
+                db.execSQL(
+                    "UPDATE connections SET snippetCategories = " +
+                        "TRIM(REPLACE(',' || snippetCategories || ',', ',custom,', ','), ',')",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS command_categories (" +
+                        "id TEXT NOT NULL, name TEXT NOT NULL, sortOrder INTEGER NOT NULL, " +
+                        "modified INTEGER NOT NULL, PRIMARY KEY(id))",
+                )
+            }
+        }
+
+        /**
          * Builds the Room database and registers all schema migrations.
          *
          * The database file is named `ricessh.db`.
@@ -111,6 +137,6 @@ abstract class RiceDatabase : RoomDatabase() {
             context.applicationContext,
             RiceDatabase::class.java,
             "ricessh.db",
-        ).addMigrations(MIGRATION_4_5, MIGRATION_5_6).build()
+        ).addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build()
     }
 }

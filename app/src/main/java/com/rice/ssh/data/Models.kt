@@ -206,14 +206,16 @@ data class SshKey(
  * @property id Stable UUID primary key.
  * @property name User-visible command or script name.
  * @property content Shell text inserted or executed in a session.
- * @property categoryId Identifier of the owning category.
+ * @property categoryId Identifier of the owning category, or blank when uncategorized.
+ * @property kind Whether the custom entry is treated as a command or a script.
  * @property modified Last modification time in epoch milliseconds.
  */
 data class Snippet(
     val id: String = UUID.randomUUID().toString(),
     val name: String = "",
     val content: String = "",
-    val categoryId: String = CUSTOM_COMMAND_CATEGORY_ID,
+    val categoryId: String = UNCATEGORIZED_COMMAND_CATEGORY_ID,
+    val kind: CommandKind = CommandKind.COMMAND,
     val modified: Long = 0L,
 ) {
     /** Returns the name, or the script body when the name is blank. */

@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.withTransaction
 import com.rice.ssh.R
 import com.rice.ssh.data.CryptoManager
+import com.rice.ssh.data.db.CommandCategoryDao
+import com.rice.ssh.data.db.CommandCategoryEntity
 import com.rice.ssh.data.db.ConnectionCounterDao
 import com.rice.ssh.data.db.ConnectionCounterEntity
 import com.rice.ssh.data.db.ConnectionDao
@@ -581,10 +583,49 @@ private fun SshKey.toEntity() = SshKeyEntity(
  */
 class SnippetRepository(private val db: RiceDatabase) {
     private val dao: SnippetDao = db.snippetDao()
+    private val categoryDao: CommandCategoryDao = db.commandCategoryDao()
     private val deletedDao: DeletedItemDao = db.deletedItemDao()
 
     /** Live stream of custom commands ordered by name and content. */
     val snippets: Flow<List<Snippet>> = dao.observeAll().map { list -> list.map { it.toModel() } }
+
+    /** Live stream of user-created command categories in display order. */
+    val commandCategories: Flow<List<CommandCategory>> = categoryDao.observeAll().map { list ->
+        list.map { CommandCategory(it.id, it.name, it.name, builtIn = false) }
+    }
+
+    /** Returns all user-created categories as a one-shot list. */
+    suspend fun allCustomCategories(): List<CommandCategory> = categoryDao.getAll().map {
+        CommandCategory(it.id, it.name, it.name, builtIn = false)
+    }
+
+    /**
+     * Creates a new user-created category with the supplied display [name].
+     *
+     * Returns null when the trimmed name is blank. The new row is appended after existing
+     * categories and timestamped for WebDAV sync.
+     */
+    suspend fun addCategory(name: String): CommandCategory? {
+        val clean = name.trim()
+        if (clean.isEmpty()) return null
+        val entity = CommandCategoryEntity(
+            id = java.util.UUID.randomUUID().toString(),
+            name = clean,
+            sortOrder = categoryDao.maxSortOrder() + 1,
+            modified = stamp(),
+        )
+        categoryDao.upsert(entity)
+        return CommandCategory(entity.id, entity.name, entity.name, builtIn = false)
+    }
+
+    /** Writes a raw category row during sync without changing its timestamp. */
+    suspend fun upsertCategoryRaw(entity: CommandCategoryEntity) = categoryDao.upsert(entity)
+
+    /** Deletes a raw category row during sync without writing a tombstone. */
+    suspend fun deleteCategoryRaw(id: String) = categoryDao.deleteById(id)
+
+    /** Returns raw user-created category rows for sync encoding. */
+    suspend fun rawCategories(): List<CommandCategoryEntity> = categoryDao.getAll()
 
     /** Returns all custom commands as a one-shot list. */
     suspend fun all(): List<Snippet> = dao.getAll().map { it.toModel() }
@@ -630,9 +671,24 @@ class SnippetRepository(private val db: RiceDatabase) {
 }
 
 /** Converts a Room command row into the domain model. */
-private fun SnippetEntity.toModel() = Snippet(id, name, content, categoryId, modified)
+private fun SnippetEntity.toModel() = Snippet(
+    id = id,
+    name = name,
+    content = content,
+    categoryId = categoryId,
+    kind = CommandKind.fromStorage(kind),
+    modified = modified,
+)
+
 /** Converts a command model into its Room row representation. */
-private fun Snippet.toEntity() = SnippetEntity(id, name, content, categoryId, modified)
+private fun Snippet.toEntity() = SnippetEntity(
+    id = id,
+    name = name,
+    content = content,
+    categoryId = categoryId,
+    kind = kind.storage,
+    modified = modified,
+)
 
 /**
  * Repository for SSH port-forward rules.

@@ -56,8 +56,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rice.ssh.AppContainer
 import com.rice.ssh.data.BackspaceMode
-import com.rice.ssh.data.CUSTOM_COMMAND_CATEGORY_ID
 import com.rice.ssh.data.CommandCatalog
+import com.rice.ssh.data.CommandCategory
 import com.rice.ssh.data.CommandEntry
 import com.rice.ssh.data.Connection
 import com.rice.ssh.data.ConnectionGroup
@@ -116,6 +116,8 @@ class ConnectionEditViewModel(private val container: AppContainer, private val c
     var allConnections by mutableStateOf<List<Connection>>(emptyList())
     /** Built-in and custom commands selectable to run after connect. */
     var commandEntries by mutableStateOf<List<CommandEntry>>(emptyList())
+    /** User-created command categories available for assignment. */
+    var customCategories by mutableStateOf<List<CommandCategory>>(emptyList())
     /** Groups selectable for membership. */
     var groups by mutableStateOf<List<ConnectionGroup>>(emptyList())
     /** Validation or persistence error shown as a toast. */
@@ -129,12 +131,14 @@ class ConnectionEditViewModel(private val container: AppContainer, private val c
         loaded = true
         viewModelScope.launch {
             identities = container.identityRepo.all()
+            customCategories = container.snippetRepo.allCustomCategories()
             val customSnippets = container.snippetRepo.all().map { snippet ->
                 CommandEntry(
                     id = snippet.id,
                     name = snippet.name,
                     content = snippet.content,
-                    categoryId = snippet.categoryId.ifBlank { CUSTOM_COMMAND_CATEGORY_ID },
+                    categoryId = snippet.categoryId,
+                    kind = snippet.kind,
                     builtIn = false,
                 )
             }
@@ -387,7 +391,7 @@ fun ConnectionEditScreen(connectionId: String?, onBack: () -> Unit, onSaved: () 
                         onClick = { vm.snippetCategories = emptySet() },
                         label = { Text(stringResource(R.string.conn_none)) },
                     )
-                    CommandCatalog.categories.forEach { category ->
+                    CommandCatalog.combinedCategories(vm.customCategories).forEach { category ->
                         FilterChip(
                             selected = category.id in vm.snippetCategories,
                             onClick = {
@@ -397,7 +401,7 @@ fun ConnectionEditScreen(connectionId: String?, onBack: () -> Unit, onSaved: () 
                                     vm.snippetCategories + category.id
                                 }
                             },
-                            label = { Text(CommandCatalog.categoryName(category.id, chinese)) },
+                            label = { Text(CommandCatalog.categoryName(category.id, chinese, vm.customCategories)) },
                         )
                     }
                 }

@@ -75,12 +75,15 @@ import androidx.lifecycle.viewModelScope
 import com.rice.ssh.AppContainer
 import com.rice.ssh.R
 import com.rice.ssh.data.AppSettings
-import com.rice.ssh.data.CUSTOM_COMMAND_CATEGORY_ID
 import com.rice.ssh.data.CommandCatalog
+import com.rice.ssh.data.CommandCategory
 import com.rice.ssh.data.CommandEntry
+import com.rice.ssh.data.CommandKind
 import com.rice.ssh.data.Snippet
+import com.rice.ssh.data.UNCATEGORIZED_COMMAND_CATEGORY_ID
 import com.rice.ssh.ui.common.ConfirmDialog
 import com.rice.ssh.ui.common.EmptyState
+import com.rice.ssh.ui.common.FieldLabel
 import com.rice.ssh.ui.common.FormSection
 import com.rice.ssh.ui.common.RiceCard
 import com.rice.ssh.ui.common.RiceDialog
@@ -113,12 +116,21 @@ class CommandLibraryViewModel(private val container: AppContainer) : ViewModel()
     val settings: StateFlow<AppSettings> = container.prefs.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
 
+    /** Observable user-created categories in display order. */
+    val categories: StateFlow<List<CommandCategory>> = container.snippetRepo.commandCategories
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     /** Deletes a custom command or script by [id]. */
     fun delete(id: String) = viewModelScope.launch { container.snippetRepo.delete(id) }
 
     /** Enables or disables an entire command category. */
     fun setCategoryEnabled(categoryId: String, enabled: Boolean) = viewModelScope.launch {
         container.prefs.setCommandCategoryEnabled(categoryId, enabled)
+    }
+
+    /** Creates a new user-created category when [name] is non-blank. */
+    fun addCategory(name: String) = viewModelScope.launch {
+        container.snippetRepo.addCategory(name)
     }
 
     /** Duplicates a built-in entry into custom commands with the supplied display suffix. */
@@ -128,7 +140,8 @@ class CommandLibraryViewModel(private val container: AppContainer) : ViewModel()
             Snippet(
                 name = "$base $suffix".trim(),
                 content = entry.content,
-                categoryId = entry.categoryId.ifBlank { CUSTOM_COMMAND_CATEGORY_ID },
+                categoryId = entry.categoryId,
+                kind = entry.kind,
             ),
         )
     }
@@ -144,6 +157,7 @@ class CommandLibraryViewModel(private val container: AppContainer) : ViewModel()
 fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () -> Unit) {
     val vm = containerViewModel { CommandLibraryViewModel(it) }
     val snippets by vm.snippets.collectAsState()
+    val customCategories by vm.categories.collectAsState()
     val settings by vm.settings.collectAsState()
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -151,9 +165,11 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
 
     var query by remember { mutableStateOf("") }
     var sourceFilter by remember { mutableStateOf(CommandSourceFilter.ALL) }
+    var typeFilter by remember { mutableStateOf<CommandKind?>(null) }
     var categoryFilter by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<Snippet?>(null) }
     var detailTarget by remember { mutableStateOf<CommandEntry?>(null) }
+    var showAddCategory by remember { mutableStateOf(false) }
 
     val builtIns = remember { CommandCatalog.builtInEntries() }
     val customEntries = remember(snippets) {
@@ -162,14 +178,18 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
                 id = snippet.id,
                 name = snippet.name,
                 content = snippet.content,
-                categoryId = snippet.categoryId.ifBlank { CUSTOM_COMMAND_CATEGORY_ID },
+                categoryId = snippet.categoryId,
+                kind = snippet.kind,
                 builtIn = false,
             )
         }
     }
     val allEntries = remember(builtIns, customEntries) { builtIns + customEntries }
     val disabled = settings.disabledCommandCategories
-    val categoryNames = CommandCatalog.categories.associate { it.id to CommandCatalog.categoryName(it.id, chinese) }
+    val displayCategories = remember(customCategories) { CommandCatalog.displayCategories(customCategories) }
+    val categoryNames = remember(displayCategories, chinese) {
+        displayCategories.associate { it.id to CommandCatalog.categoryName(it.id, chinese, customCategories) }
+    }
 
     val filtered = allEntries.filter { entry ->
         val sourceOk = when (sourceFilter) {
@@ -177,6 +197,7 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
             CommandSourceFilter.BUILT_IN -> entry.builtIn
             CommandSourceFilter.CUSTOM -> !entry.builtIn
         }
+        val typeOk = typeFilter == null || entry.kind == typeFilter
         val categoryOk = categoryFilter == null || entry.categoryId == categoryFilter
         val lowerQuery = query.trim().lowercase()
         val queryOk = lowerQuery.isEmpty() ||
@@ -184,15 +205,15 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
             entry.content.lowercase().contains(lowerQuery) ||
             entry.description.orEmpty().lowercase().contains(lowerQuery) ||
             categoryNames[entry.categoryId].orEmpty().lowercase().contains(lowerQuery)
-        sourceOk && categoryOk && queryOk
+        sourceOk && typeOk && categoryOk && queryOk
     }
 
-    val groups = CommandCatalog.categories.mapNotNull { category ->
+    val groups = displayCategories.mapNotNull { category ->
         val items = filtered.filter { it.categoryId == category.id }
         val showEmptyCategory = items.isEmpty() &&
             (categoryFilter == category.id ||
-                (category.id == CUSTOM_COMMAND_CATEGORY_ID && query.isBlank() &&
-                    sourceFilter == CommandSourceFilter.ALL && categoryFilter == null))
+                (!category.builtIn && query.isBlank() && categoryFilter == null &&
+                    sourceFilter == CommandSourceFilter.ALL && typeFilter == null))
         if (items.isEmpty() && !showEmptyCategory) null else category to items
     }
 
@@ -255,11 +276,37 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             FilterChip(
+                                selected = typeFilter == null,
+                                onClick = { typeFilter = null },
+                                label = { Text(stringResource(R.string.cmd_type_all)) },
+                            )
+                            FilterChip(
+                                selected = typeFilter == CommandKind.COMMAND,
+                                onClick = { typeFilter = CommandKind.COMMAND },
+                                label = { Text(stringResource(R.string.cmd_kind_command)) },
+                            )
+                            FilterChip(
+                                selected = typeFilter == CommandKind.SCRIPT,
+                                onClick = { typeFilter = CommandKind.SCRIPT },
+                                label = { Text(stringResource(R.string.cmd_kind_script)) },
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilterChip(
                                 selected = categoryFilter == null,
                                 onClick = { categoryFilter = null },
                                 label = { Text(stringResource(R.string.cmd_category_all)) },
                             )
-                            CommandCatalog.categories.forEach { category ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { showAddCategory = true },
+                                leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
+                                label = { Text(stringResource(R.string.cmd_new_category)) },
+                            )
+                            displayCategories.forEach { category ->
                                 FilterChip(
                                     selected = categoryFilter == category.id,
                                     onClick = { categoryFilter = category.id },
@@ -282,7 +329,8 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
                     }
                 } else {
                     groups.forEach { (category, items) ->
-                        val enabled = category.id !in disabled
+                        val isUncategorized = category.id.isBlank()
+                        val enabled = isUncategorized || category.id !in disabled
                         item(key = "command-category-${category.id}") {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -296,20 +344,21 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                     )
+                                    val commandCount = items.count { it.kind == CommandKind.COMMAND }
+                                    val scriptCount = items.count { it.kind == CommandKind.SCRIPT }
+                                    val summary = stringResource(R.string.cmd_category_counts, commandCount, scriptCount)
                                     Text(
-                                        if (enabled) {
-                                            stringResource(R.string.cmd_category_count, items.size)
-                                        } else {
-                                            "${stringResource(R.string.cmd_category_count, items.size)} · ${stringResource(R.string.cmd_category_disabled)}"
-                                        },
+                                        if (enabled) summary else "$summary · ${stringResource(R.string.cmd_category_disabled)}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                Switch(
-                                    checked = enabled,
-                                    onCheckedChange = { vm.setCategoryEnabled(category.id, it) },
-                                )
+                                if (!isUncategorized) {
+                                    Switch(
+                                        checked = enabled,
+                                        onCheckedChange = { vm.setCategoryEnabled(category.id, it) },
+                                    )
+                                }
                             }
                         }
                         if (!enabled) {
@@ -393,6 +442,11 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Text(
+                "${stringResource(R.string.cmd_detail_type)}: ${stringResource(if (entry.kind == CommandKind.SCRIPT) R.string.cmd_kind_script else R.string.cmd_kind_command)}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
                 shape = MaterialTheme.shapes.small,
@@ -417,6 +471,35 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
                     detailTarget = null
                 }) { Text(stringResource(R.string.cmd_copy_as_custom)) }
             }
+        }
+    }
+
+    if (showAddCategory) {
+        var newCategoryName by remember { mutableStateOf("") }
+        RiceDialog(
+            icon = Icons.Default.Folder,
+            title = stringResource(R.string.cmd_new_category_title),
+            onDismissRequest = { showAddCategory = false },
+            confirmButton = {
+                TextButton(
+                    enabled = newCategoryName.isNotBlank(),
+                    onClick = {
+                        vm.addCategory(newCategoryName)
+                        Toast.makeText(context, R.string.cmd_category_added, Toast.LENGTH_SHORT).show()
+                        showAddCategory = false
+                    },
+                ) { Text(stringResource(R.string.common_save)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddCategory = false }) { Text(stringResource(R.string.common_cancel)) }
+            },
+        ) {
+            TextInput(
+                label = stringResource(R.string.cmd_category_name),
+                value = newCategoryName,
+                onValueChange = { newCategoryName = it },
+                hint = stringResource(R.string.cmd_category_name_hint),
+            )
         }
     }
 }
@@ -449,6 +532,18 @@ private fun CommandCard(
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     Spacer(Modifier.width(8.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = MaterialTheme.shapes.extraSmall,
+                    ) {
+                        Text(
+                            stringResource(if (entry.kind == CommandKind.SCRIPT) R.string.cmd_kind_script else R.string.cmd_kind_command),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         shape = MaterialTheme.shapes.extraSmall,
@@ -544,19 +639,23 @@ class CommandEditViewModel(private val container: AppContainer, private val snip
     var isNew by mutableStateOf(snippetId == null)
     var name by mutableStateOf("")
     var content by mutableStateOf("")
-    var categoryId by mutableStateOf(CUSTOM_COMMAND_CATEGORY_ID)
+    var categoryId by mutableStateOf(UNCATEGORIZED_COMMAND_CATEGORY_ID)
+    var kind by mutableStateOf(CommandKind.COMMAND)
+    var customCategories by mutableStateOf<List<CommandCategory>>(emptyList())
     var saved by mutableStateOf(false)
 
-    /** Loads the existing custom command once. */
+    /** Loads custom categories and the existing custom command once. */
     fun load() {
         if (loaded) return
         loaded = true
         viewModelScope.launch {
+            customCategories = container.snippetRepo.allCustomCategories()
             val snippet = container.snippetRepo.get(snippetId) ?: return@launch
             isNew = false
             name = snippet.name
             content = snippet.content
-            categoryId = snippet.categoryId.ifBlank { CUSTOM_COMMAND_CATEGORY_ID }
+            categoryId = snippet.categoryId
+            kind = snippet.kind
         }
     }
 
@@ -570,6 +669,7 @@ class CommandEditViewModel(private val container: AppContainer, private val snip
                     name = name.trim(),
                     content = content,
                     categoryId = categoryId,
+                    kind = kind,
                 ),
             )
             saved = true
@@ -596,6 +696,9 @@ fun CommandEditScreen(snippetId: String?, onBack: () -> Unit, onSaved: () -> Uni
     var categoryMenu by remember { mutableStateOf(false) }
     val configuration = LocalConfiguration.current
     val chinese = remember(configuration) { configuration.locales[0].language.startsWith("zh") }
+    val categoryOptions = remember(vm.customCategories) {
+        listOf(CommandCatalog.uncategorizedCategory) + CommandCatalog.combinedCategories(vm.customCategories)
+    }
 
     Scaffold(
         topBar = {
@@ -622,17 +725,30 @@ fun CommandEditScreen(snippetId: String?, onBack: () -> Unit, onSaved: () -> Uni
         ) {
             FormSection(stringResource(R.string.sn_info)) {
                 TextInput(stringResource(R.string.common_name), vm.name, { vm.name = it }, hint = stringResource(R.string.sn_name_hint))
+                FieldLabel(stringResource(R.string.cmd_type))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = vm.kind == CommandKind.COMMAND,
+                        onClick = { vm.kind = CommandKind.COMMAND },
+                        label = { Text(stringResource(R.string.cmd_kind_command)) },
+                    )
+                    FilterChip(
+                        selected = vm.kind == CommandKind.SCRIPT,
+                        onClick = { vm.kind = CommandKind.SCRIPT },
+                        label = { Text(stringResource(R.string.cmd_kind_script)) },
+                    )
+                }
                 Box {
                     SelectField(
                         label = stringResource(R.string.cmd_category),
-                        value = CommandCatalog.categoryName(vm.categoryId, chinese),
-                        placeholder = CommandCatalog.categoryName(CUSTOM_COMMAND_CATEGORY_ID, chinese),
+                        value = CommandCatalog.categoryName(vm.categoryId, chinese, vm.customCategories),
+                        placeholder = CommandCatalog.categoryName(UNCATEGORIZED_COMMAND_CATEGORY_ID, chinese, vm.customCategories),
                         onClick = { categoryMenu = true },
                     )
                     DropdownMenu(expanded = categoryMenu, onDismissRequest = { categoryMenu = false }) {
-                        CommandCatalog.categories.forEach { category ->
+                        categoryOptions.forEach { category ->
                             DropdownMenuItem(
-                                text = { Text(CommandCatalog.categoryName(category.id, chinese)) },
+                                text = { Text(CommandCatalog.categoryName(category.id, chinese, vm.customCategories)) },
                                 onClick = { vm.categoryId = category.id; categoryMenu = false },
                             )
                         }
