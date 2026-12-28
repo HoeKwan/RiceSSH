@@ -7,23 +7,6 @@ const val UNCATEGORIZED_COMMAND_CATEGORY_ID = ""
 const val COL_COMMAND_CATEGORIES = "command_categories"
 
 /**
- * Distinguishes single-line commands from multi-line scripts inside the shared library.
- *
- * @property storage Persisted integer value stored in Room and sync payloads.
- */
-enum class CommandKind(val storage: Int) {
-    /** A single shell or PowerShell command intended for quick execution. */
-    COMMAND(0),
-    /** A multi-line shell or PowerShell script with control flow and output. */
-    SCRIPT(1);
-
-    companion object {
-        /** Converts a persisted integer back to a [CommandKind], defaulting to command. */
-        fun fromStorage(value: Int): CommandKind = entries.firstOrNull { it.storage == value } ?: COMMAND
-    }
-}
-
-/**
  * A logical group of commands and scripts shown in the command library and terminal menu.
  *
  * Built-in category identifiers are stable strings stored on custom snippets and connections, so
@@ -51,7 +34,6 @@ data class CommandCategory(
  *
  * @property id Stable built-in identifier used when running or duplicating the entry.
  * @property categoryId Identifier of the owning category.
- * @property kind Whether this entry is a one-line command or a multi-line script.
  * @property name English display name.
  * @property description Short English explanation of what the command or script does.
  * @property content Shell, Bash, or PowerShell command or script body.
@@ -59,7 +41,6 @@ data class CommandCategory(
 data class BuiltInCommand(
     val id: String,
     val categoryId: String,
-    val kind: CommandKind,
     val name: String,
     val description: String,
     val content: String,
@@ -75,7 +56,6 @@ data class BuiltInCommand(
  * @property name Display name; blank names fall back to [content].
  * @property content Command or script body sent to the terminal.
  * @property categoryId Owning category identifier, or blank when uncategorized.
- * @property kind Whether this entry is a command or a script.
  * @property builtIn Whether this entry comes from the bundled catalog.
  * @property description Optional short explanation shown for built-in entries.
  */
@@ -84,12 +64,18 @@ data class CommandEntry(
     val name: String,
     val content: String,
     val categoryId: String,
-    val kind: CommandKind = CommandKind.COMMAND,
     val builtIn: Boolean,
     val description: String? = null,
 ) {
     /** Returns the display name, falling back to the command body when the name is blank. */
     val displayName: String get() = name.ifBlank { content }
+
+    /**
+     * Returns whether this entry is a script, detected by any content line beginning with `#`.
+     * Scripts are executed in one batch and omit inline previews in lists.
+     */
+    val isScript: Boolean
+        get() = content.lineSequence().any { it.trimStart().startsWith("#") }
 }
 
 /**
@@ -116,7 +102,6 @@ object CommandCatalog {
         CommandCategory("linux-system", "Linux System", "Linux 系统"),
         CommandCategory("linux-network", "Linux Network", "Linux 网络"),
         CommandCategory("linux-files", "Linux Files", "Linux 文件"),
-        CommandCategory("linux-backup", "Linux Backup", "Linux 备份"),
         CommandCategory("linux-ops", "Linux Ops", "Linux 运维"),
         CommandCategory("linux-users", "Linux Users", "Linux 用户"),
         CommandCategory("linux-logs", "Linux Logs", "Linux 日志"),
@@ -160,7 +145,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-system-info",
             "linux-system",
-            CommandKind.COMMAND,
             "System information",
             "Show kernel, architecture, and distribution information.",
             "uname -a && cat /etc/os-release",
@@ -168,7 +152,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-cpu-info",
             "linux-system",
-            CommandKind.COMMAND,
             "CPU information",
             "Display processor model, core count, and cache details.",
             "lscpu",
@@ -176,7 +159,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-memory-usage",
             "linux-system",
-            CommandKind.COMMAND,
             "Memory usage",
             "Display total, used, and available memory.",
             "free -h",
@@ -184,7 +166,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-disk-usage",
             "linux-system",
-            CommandKind.COMMAND,
             "Disk usage",
             "Show filesystem capacity and mount points.",
             "df -h",
@@ -192,7 +173,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-uptime",
             "linux-system",
-            CommandKind.COMMAND,
             "System load",
             "Show uptime and one, five, and fifteen minute load averages.",
             "uptime",
@@ -200,7 +180,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-top-memory",
             "linux-system",
-            CommandKind.COMMAND,
             "Top memory processes",
             "List the ten processes using the most memory.",
             "ps aux --sort=-%mem | head -n 11",
@@ -208,7 +187,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-system-report",
             "linux-system",
-            CommandKind.SCRIPT,
             "System report script",
             "Collect hostname, OS, kernel, uptime, CPU, memory, disk, and network details.",
             """
@@ -243,7 +221,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-cpu-monitor",
             "linux-system",
-            CommandKind.SCRIPT,
             "CPU monitor script",
             "Print periodic snapshots of CPU usage and top processes. Arguments: interval, count.",
             """
@@ -267,6 +244,230 @@ object CommandCatalog {
             done
             """.trimIndent(),
         ),
+        BuiltInCommand(
+            "builtin-linux-memory-monitor",
+            "linux-system",
+            "Memory monitor script",
+            "Show memory usage and the top ten memory consumers, alerting above a threshold. Usage: [threshold_percent].",
+            """
+            #!/usr/bin/env bash
+            # Monitor memory usage and alert when the threshold is reached.
+            set -uo pipefail
+
+            threshold="${'$'}{1:-80}"
+            echo "===== Memory monitor $(date '+%F %T') ====="
+            free -h 2>/dev/null || vm_stat 2>/dev/null || true
+
+            used_pct=$(free -m 2>/dev/null | awk '/Mem:/{printf "%.0f", ${'$'}3/${'$'}2*100}')
+            echo ""
+            echo "Usage: ${'$'}{used_pct:-unknown}% (threshold ${'$'}{threshold}%)"
+            echo ""
+            echo "----- Top 10 memory processes -----"
+            ps -eo pid,user,rss,pmem,comm --sort=-rss 2>/dev/null | head -n 11
+
+            if [ -n "${'$'}{used_pct:-}" ] && [ "${'$'}used_pct" -ge "${'$'}threshold" ]; then
+                echo ""
+                echo "[WARNING] Memory usage ${'$'}{used_pct}% reached threshold ${'$'}{threshold}%"
+                exit 1
+            fi
+            """.trimIndent(),
+        ),
+        BuiltInCommand(
+            "builtin-linux-disk-check",
+            "linux-system",
+            "Disk threshold check script",
+            "Report filesystem usage and exit with an alert above a threshold. Usage: [threshold_percent].",
+            """
+            #!/usr/bin/env bash
+            # Check filesystem utilization against a configurable threshold.
+            set -uo pipefail
+
+            threshold="${'$'}{1:-80}"
+            exit_code=0
+            echo "===== Disk usage check $(date '+%F %T') ====="
+            printf "%-24s %8s %8s %6s %s\n" "Filesystem" "Size" "Used" "Use%" "Mounted on"
+            df -hP 2>/dev/null | awk 'NR>1 && !/tmpfs|devtmpfs|overlay|squashfs|loop/ {
+                gsub("%","",${'$'}5)
+                printf "%-24s %8s %8s %5s%% %s\n", ${'$'}1, ${'$'}2, ${'$'}3, ${'$'}5, ${'$'}6
+            }'
+
+            echo ""
+            while read -r usage mount; do
+                [ -z "${'$'}usage" ] && continue
+                if [ "${'$'}usage" -ge "${'$'}threshold" ]; then
+                    echo "[WARNING] ${'$'}mount usage ${'$'}{usage}% exceeds threshold ${'$'}{threshold}%"
+                    exit_code=1
+                fi
+            done < <(df -P 2>/dev/null | awk 'NR>1 && !/tmpfs|devtmpfs|overlay|squashfs|loop/ {gsub("%","",${'$'}5); print ${'$'}5, ${'$'}6}')
+            exit "${'$'}exit_code"
+            """.trimIndent(),
+        ),
+        BuiltInCommand(
+            "builtin-linux-service-check",
+            "linux-system",
+            "Service check script",
+            "Check systemd service states and report failures. Usage: [service ...] (defaults: nginx ssh docker).",
+            """
+            #!/usr/bin/env bash
+            # Check whether listed systemd services are active.
+            set -uo pipefail
+
+            default_services=(nginx ssh docker)
+            if [ "${'$'}#" -gt 0 ]; then
+                services=("${'$'}@")
+            else
+                services=("${'$'}{default_services[@]}")
+            fi
+            failed=()
+
+            echo "===== Service check $(date '+%F %T') ====="
+            if ! command -v systemctl >/dev/null 2>&1; then
+                echo "systemctl is required (systemd only)."
+                exit 2
+            fi
+
+            for svc in "${'$'}{services[@]}"; do
+                [ -z "${'$'}svc" ] && continue
+                if systemctl is-active --quiet "${'$'}svc"; then
+                    printf "  [OK]    %-20s %s\n" "${'$'}svc" "$(systemctl is-active "${'$'}svc")"
+                else
+                    printf "  [FAIL]  %-20s %s\n" "${'$'}svc" "$(systemctl is-active "${'$'}svc" 2>&1)"
+                    failed+=("${'$'}svc")
+                fi
+            done
+
+            if [ "${'$'}{#failed[@]}" -gt 0 ]; then
+                echo ""
+                echo "[WARNING] Failed services: ${'$'}{failed[*]}"
+                exit 1
+            fi
+            echo "All services are running."
+            """.trimIndent(),
+        ),
+        BuiltInCommand(
+            "builtin-linux-login-audit",
+            "linux-system",
+            "Login audit script",
+            "Summarize active sessions, recent logins, and failed SSH login sources.",
+            """
+            #!/usr/bin/env bash
+            # Audit active sessions, recent logins, and failed SSH attempts.
+            set -uo pipefail
+
+            echo "===== Login audit $(date '+%F %T') ====="
+            echo ""
+            echo "----- Active sessions -----"
+            who 2>/dev/null || w 2>/dev/null || true
+
+            echo ""
+            echo "----- Recent logins -----"
+            last -n 10 2>/dev/null | head -n 11 || true
+
+            echo ""
+            echo "----- Failed login sources -----"
+            log=/var/log/auth.log
+            [ -r "${'$'}log" ] || log=/var/log/secure
+            if [ -r "${'$'}log" ]; then
+                grep "Failed password" "${'$'}log" 2>/dev/null \
+                    | sed -n 's/.* from \([0-9.]*\).*/\1/p' \
+                    | sort | uniq -c | sort -rn | head -n 10 || true
+            else
+                journalctl -u ssh --since "7 days ago" 2>/dev/null \
+                    | grep -i "failed" \
+                    | sed -n 's/.* from \([0-9.]*\).*/\1/p' \
+                    | sort | uniq -c | sort -rn | head -n 10 || true
+            fi
+            """.trimIndent(),
+        ),
+        BuiltInCommand(
+            "builtin-linux-system-cleanup",
+            "linux-system",
+            "System cleanup script",
+            "Clean package caches, old temporary files, journal logs, and user trash with confirmation. Usage: [-y].",
+            """
+            #!/usr/bin/env bash
+            # Clean package caches, temporary files, old logs, and user trash.
+            set -euo pipefail
+
+            yes=false
+            [ "${'$'}{1:-}" = "-y" ] && yes=true
+            run() {
+                echo ">>> ${'$'}*"
+                if ${'$'}yes; then
+                    "${'$'}@"
+                else
+                    read -r -p "Run this? [y/N] " ans
+                    [[ "${'$'}ans" =~ ^[Yy]${'$'} ]] && "${'$'}@" || echo "Skipped"
+                fi
+            }
+
+            echo "===== System cleanup $(date '+%F %T') ====="
+            if command -v apt-get >/dev/null 2>&1; then
+                run sudo apt-get clean
+                run sudo apt-get autoremove -y
+            elif command -v dnf >/dev/null 2>&1; then
+                run sudo dnf clean all
+            elif command -v yum >/dev/null 2>&1; then
+                run sudo yum clean all
+            elif command -v apk >/dev/null 2>&1; then
+                run sudo apk cache clean
+            fi
+
+            if [ -d /tmp ]; then
+                run find /tmp -type f -atime +7 -delete
+            fi
+            if command -v journalctl >/dev/null 2>&1; then
+                run sudo journalctl --vacuum-time=14d
+            fi
+            if [ -d /var/log ]; then
+                run sudo find /var/log -name "*.gz" -mtime +30 -delete
+            fi
+            if [ -d "${'$'}HOME/.local/share/Trash/files" ]; then
+                run rm -rf "${'$'}HOME/.local/share/Trash/files/"*
+            fi
+
+            echo ""
+            echo "Cleanup complete. Current root filesystem usage:"
+            df -h / | tail -n 1
+            """.trimIndent(),
+        ),
+        BuiltInCommand(
+            "builtin-linux-process-watch",
+            "linux-system",
+            "Process watch script",
+            "Restart a process automatically after exit with a retry limit. Usage: -- command [args ...].",
+            """
+            #!/usr/bin/env bash
+            # Supervise a command and restart it after unexpected exits.
+            set -uo pipefail
+
+            [ "${'$'}{1:-}" = "--" ] && shift
+            if [ "${'$'}#" -eq 0 ]; then
+                echo "Usage: process-watch -- command [args ...]"
+                echo "Example: process-watch -- sleep 30"
+                exit 1
+            fi
+
+            max_restarts=100
+            interval=3
+            restarts=0
+            trap 'echo "Stopping supervisor"; exit 0' INT TERM
+
+            echo "===== Process watch: ${'$'}* ====="
+            while [ "${'$'}restarts" -lt "${'$'}max_restarts" ]; do
+                echo "[$(date '+%F %T')] Starting: ${'$'}*"
+                "${'$'}@" &
+                pid=${'$'}!
+                wait "${'$'}pid"
+                code=${'$'}?
+                restarts=$((restarts + 1))
+                echo "[$(date '+%F %T')] Exited with code ${'$'}code (attempt ${'$'}restarts); retrying in ${'$'}{interval}s"
+                sleep "${'$'}interval"
+            done
+            echo "[WARNING] Maximum restart count ${'$'}{max_restarts} reached."
+            exit 1
+            """.trimIndent(),
+        ),
 
         // ---------------------------------------------------------------------------------------
         // Linux Network
@@ -274,7 +475,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-ip-addresses",
             "linux-network",
-            CommandKind.COMMAND,
             "Show IP addresses",
             "List network interfaces and their addresses.",
             "ip -br addr",
@@ -282,7 +482,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-routing-table",
             "linux-network",
-            CommandKind.COMMAND,
             "Routing table",
             "Display the current kernel routing table.",
             "ip route",
@@ -290,7 +489,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-listening-ports",
             "linux-network",
-            CommandKind.COMMAND,
             "Listening ports",
             "List TCP and UDP sockets listening for connections.",
             "ss -tulpn",
@@ -298,7 +496,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-ping-test",
             "linux-network",
-            CommandKind.COMMAND,
             "Ping test",
             "Send four ICMP echo requests to a public resolver.",
             "ping -c 4 1.1.1.1",
@@ -306,7 +503,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-public-ip",
             "linux-network",
-            CommandKind.COMMAND,
             "Public IP address",
             "Query the current outbound public IP address.",
             "curl -fsS https://ifconfig.me; echo",
@@ -314,7 +510,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-dns-lookup",
             "linux-network",
-            CommandKind.COMMAND,
             "DNS lookup",
             "Resolve a hostname with concise DNS output.",
             "dig +short example.com",
@@ -322,7 +517,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-http-health-check",
             "linux-network",
-            CommandKind.SCRIPT,
             "HTTP health check script",
             "Check status code, elapsed time, and optional response keyword. Usage: URL [status] [timeout] [keyword].",
             """
@@ -360,7 +554,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-port-check",
             "linux-network",
-            CommandKind.SCRIPT,
             "Port connectivity check script",
             "Probe one or more TCP ports on a host. Usage: host [port ...].",
             """
@@ -389,7 +582,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-batch-ping",
             "linux-network",
-            CommandKind.SCRIPT,
             "Batch ping script",
             "Ping a list of hosts and print an up/down summary. Usage: [host ...].",
             """
@@ -418,6 +610,188 @@ object CommandCatalog {
             [ "${'$'}down" -eq 0 ]
             """.trimIndent(),
         ),
+        BuiltInCommand(
+            "builtin-linux-network-info-script",
+            "linux-network",
+            "Public IP info script",
+            "Query public IP location details, DNS resolvers, and local interface addresses.",
+            """
+            #!/usr/bin/env bash
+            # Show public IP details, DNS settings, and interface addresses.
+            set -uo pipefail
+
+            echo "===== Public IP info $(date '+%F %T') ====="
+            echo ""
+            echo "-- Public IP --"
+            ip=$(curl -sS --max-time 5 https://ifconfig.me 2>/dev/null || curl -sS --max-time 5 https://api.ipify.org 2>/dev/null || true)
+            echo "${'$'}{ip:-unavailable}"
+
+            if [ -n "${'$'}ip" ]; then
+                echo ""
+                echo "-- IP details --"
+                curl -sS --max-time 5 "https://ipinfo.io/${'$'}ip/json" 2>/dev/null \
+                    | grep -E '"(ip|hostname|city|region|country|org|loc)"' \
+                    | tr -d '",' | sed 's/:/  /' || true
+            fi
+
+            echo ""
+            echo "-- DNS --"
+            grep -E "^(nameserver|search)" /etc/resolv.conf 2>/dev/null || echo "Unavailable"
+            echo ""
+            echo "-- Interfaces --"
+            ip -br addr 2>/dev/null || ifconfig 2>/dev/null | grep -E "inet |^[a-z]" || true
+            """.trimIndent(),
+        ),
+        BuiltInCommand(
+            "builtin-linux-lan-scan",
+            "linux-network",
+            "LAN scan script",
+            "Discover active hosts on the local IPv4 subnet using parallel pings. Usage: [subnet_prefix].",
+            """
+            #!/usr/bin/env bash
+            # Discover live hosts on a /24 subnet.
+            set -uo pipefail
+
+            if [ "${'$'}#" -ge 1 ]; then
+                subnet="${'$'}1"
+            else
+                subnet=$(ip route 2>/dev/null | awk '/src/ && /scope/ {print ${'$'}1; exit}' | cut -d/ -f1 | sed 's/\.[0-9]*${'$'}//')
+            fi
+            [ -n "${'$'}subnet" ] || { echo "Unable to detect subnet; pass a prefix like 192.168.1"; exit 1; }
+
+            echo "===== Scanning ${'$'}{subnet}.0/24 $(date '+%F %T') ====="
+            results=$(mktemp)
+            for i in $(seq 1 254); do
+                echo "${'$'}{subnet}.${'$'}i"
+            done | xargs -P 32 -I{} sh -c 'ping -c 1 -W 1 "${'$'}1" >/dev/null 2>&1 && echo "${'$'}1"' _ {} > "${'$'}results"
+            sort -t. -k1,1n -k2,2n -k3,3n -k4,4n "${'$'}results" || true
+            rm -f "${'$'}results"
+            echo "Scan complete."
+            """.trimIndent(),
+        ),
+        BuiltInCommand(
+            "builtin-linux-port-scan",
+            "linux-network",
+            "Port scan script",
+            "Scan common TCP ports or a specified range on a host. Usage: host [start_port end_port].",
+            """
+            #!/usr/bin/env bash
+            # Scan a host for open TCP ports using bash /dev/tcp.
+            set -uo pipefail
+
+            host="${'$'}{1:-}"
+            [ -n "${'$'}host" ] || { echo "Usage: port-scan host [start_port end_port]"; exit 1; }
+            if [ "${'$'}#" -ge 3 ]; then
+                start="${'$'}2"
+                end="${'$'}3"
+                ports=($(seq "${'$'}start" "${'$'}end"))
+            else
+                ports=(21 22 23 25 53 80 110 143 443 445 993 995 3306 3389 5432 6379 8080 8443 9090 27017)
+            fi
+
+            echo "===== Port scan ${'$'}host $(date '+%F %T') ====="
+            open=0
+            for port in "${'$'}{ports[@]}"; do
+                if timeout 1 bash -c "echo >/dev/tcp/${'$'}host/${'$'}port" 2>/dev/null; then
+                    echo "  [OPEN] ${'$'}host:${'$'}port"
+                    open=$((open + 1))
+                fi
+            done
+            echo "Open ports found: ${'$'}open"
+            """.trimIndent(),
+        ),
+        BuiltInCommand(
+            "builtin-linux-bandwidth-monitor",
+            "linux-network",
+            "Bandwidth monitor script",
+            "Monitor per-interface receive and transmit rates using /proc/net/dev. Usage: [interface] [interval].",
+            """
+            #!/usr/bin/env bash
+            # Monitor network throughput from /proc/net/dev.
+            set -uo pipefail
+
+            iface="${'$'}{1:-}"
+            interval="${'$'}{2:-2}"
+            if [ -z "${'$'}iface" ]; then
+                iface=$(ls /sys/class/net 2>/dev/null | grep -v "^lo${'$'}" | head -n 1)
+            fi
+            [ -n "${'$'}iface" ] || { echo "No network interface found."; exit 1; }
+            [ -r /proc/net/dev ] || { echo "/proc/net/dev is not available."; exit 1; }
+
+            read_bytes() {
+                awk -v iface="${'$'}1" '${'$'}1 == iface":" {print ${'$'}2, ${'$'}10}' /proc/net/dev
+            }
+
+            echo "===== Bandwidth monitor: ${'$'}iface (interval ${'$'}{interval}s, Ctrl+C to stop) ====="
+            printf "%-20s %12s %12s\n" "Time" "Receive" "Transmit"
+            read -r rx1 tx1 < <(read_bytes "${'$'}iface")
+
+            while sleep "${'$'}interval"; do
+                read -r rx2 tx2 < <(read_bytes "${'$'}iface")
+                drx=$((rx2 - rx1))
+                dtx=$((tx2 - tx1))
+                rx1=${'$'}rx2
+                tx1=${'$'}tx2
+
+                fmt() {
+                    awk -v bytes="${'$'}1" -v secs="${'$'}interval" 'BEGIN {
+                        rate = bytes / secs
+                        if (rate > 1073741824) printf "%.2f GB/s", rate / 1073741824
+                        else if (rate > 1048576) printf "%.2f MB/s", rate / 1048576
+                        else if (rate > 1024) printf "%.2f KB/s", rate / 1024
+                        else printf "%.0f B/s", rate
+                    }'
+                }
+                printf "%-20s %12s %12s\n" "$(date '+%F %T')" "$(fmt "${'$'}drx")" "$(fmt "${'$'}dtx")"
+            done
+            """.trimIndent(),
+        ),
+        BuiltInCommand(
+            "builtin-linux-ssh-batch",
+            "linux-network",
+            "SSH batch command script",
+            "Run one command on multiple hosts over SSH. Usage: [-f hosts.txt] [-u user] [-i key] -- command.",
+            """
+            #!/usr/bin/env bash
+            # Run the same command on several SSH hosts.
+            set -uo pipefail
+
+            user_name="${'$'}{SSH_USER:-${'$'}USER}"
+            key=""
+            hosts=()
+            while [ "${'$'}#" -gt 0 ]; do
+                case "${'$'}1" in
+                    -f) mapfile -t hosts < "${'$'}2"; shift 2 ;;
+                    -u) user_name="${'$'}2"; shift 2 ;;
+                    -i) key="${'$'}2"; shift 2 ;;
+                    --) shift; break ;;
+                    *) hosts+=("${'$'}1"); shift ;;
+                esac
+            done
+
+            [ "${'$'}#" -gt 0 ] || { echo "Usage: ssh-batch [-f hosts.txt] [-u user] [-i key] -- command"; exit 1; }
+            [ "${'$'}{#hosts[@]}" -gt 0 ] || { echo "No hosts specified."; exit 1; }
+
+            cmd="${'$'}*"
+            ssh_opts=(-o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new)
+            [ -n "${'$'}key" ] && ssh_opts+=(-i "${'$'}key")
+
+            echo "===== SSH batch command $(date '+%F %T') ====="
+            echo "Command: ${'$'}cmd"
+            echo ""
+            for host in "${'$'}{hosts[@]}"; do
+                host=$(echo "${'$'}host" | xargs)
+                [ -z "${'$'}host" ] && continue
+                echo "----- ${'$'}host -----"
+                if ssh "${'$'}{ssh_opts[@]}" "${'$'}{user_name}@${'$'}host" "${'$'}cmd"; then
+                    echo "[${'$'}host] OK"
+                else
+                    echo "[${'$'}host] FAILED"
+                fi
+            done
+            echo "Batch complete."
+            """.trimIndent(),
+        ),
 
         // ---------------------------------------------------------------------------------------
         // Linux Files
@@ -425,7 +799,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-directory-sizes",
             "linux-files",
-            CommandKind.COMMAND,
             "Directory sizes",
             "Show sizes of entries in the current directory, sorted.",
             "du -sh * | sort -h",
@@ -433,7 +806,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-find-large-files",
             "linux-files",
-            CommandKind.COMMAND,
             "Find large files",
             "Find files larger than 100 MB in the current tree.",
             "find . -type f -size +100M -exec ls -lh {} +",
@@ -441,7 +813,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-recent-files",
             "linux-files",
-            CommandKind.COMMAND,
             "Recently modified files",
             "List files modified within the last hour.",
             "find . -type f -mmin -60 -print",
@@ -449,7 +820,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-duplicate-files",
             "linux-files",
-            CommandKind.COMMAND,
             "Find duplicate files",
             "Find files with identical content by MD5 checksum.",
             "find . -type f -exec md5sum {} + | sort | uniq -w32 -D",
@@ -457,7 +827,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-directory-listing",
             "linux-files",
-            CommandKind.COMMAND,
             "Detailed directory listing",
             "List all entries with permissions, sizes, and timestamps.",
             "ls -lah",
@@ -465,7 +834,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-batch-rename",
             "linux-files",
-            CommandKind.SCRIPT,
             "Batch rename script",
             "Rename files by prefix, replacement, or sequence. Supports dry-run and --apply.",
             """
@@ -532,7 +900,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-file-watch",
             "linux-files",
-            CommandKind.SCRIPT,
             "File change monitor script",
             "Watch a directory tree for file changes with inotifywait. Usage: [directory].",
             """
@@ -551,90 +918,11 @@ object CommandCatalog {
         ),
 
         // ---------------------------------------------------------------------------------------
-        // Linux Backup
-        // ---------------------------------------------------------------------------------------
-        BuiltInCommand(
-            "builtin-linux-sync-directories",
-            "linux-backup",
-            CommandKind.COMMAND,
-            "Sync directories",
-            "Mirror a local directory to a remote host with rsync.",
-            "rsync -av --delete /source/ user@host:/backup/",
-        ),
-        BuiltInCommand(
-            "builtin-linux-directory-backup",
-            "linux-backup",
-            CommandKind.SCRIPT,
-            "Directory backup script",
-            "Create timestamped tar.gz backups and keep only the newest N copies. Usage: source destination [keep].",
-            """
-            #!/usr/bin/env bash
-            set -euo pipefail
-
-            src="${'$'}{1:-/path/to/source}"
-            dest="${'$'}{2:-/path/to/backups}"
-            keep="${'$'}{3:-7}"
-            [ -d "${'$'}src" ] || { echo "Source directory not found: ${'$'}src"; exit 1; }
-
-            mkdir -p "${'$'}dest"
-            base=$(basename "${'$'}src")
-            stamp=$(date +%Y%m%d_%H%M%S)
-            archive="${'$'}dest/${'$'}{base}_${'$'}{stamp}.tar.gz"
-
-            echo "Backing up ${'$'}src -> ${'$'}archive"
-            tar -czf "${'$'}archive.tmp" -C "$(dirname "${'$'}src")" "${'$'}base"
-            mv "${'$'}archive.tmp" "${'$'}archive"
-
-            cd "${'$'}dest"
-            ls -1t "${'$'}{base}"_*.tar.gz 2>/dev/null | tail -n +$((keep + 1)) | while read -r old; do
-                rm -f -- "${'$'}old"
-                echo "Removed old backup: ${'$'}old"
-            done
-            echo "Backup complete. Retained newest ${'$'}keep backups."
-            """.trimIndent(),
-        ),
-        BuiltInCommand(
-            "builtin-linux-mysql-backup",
-            "linux-backup",
-            CommandKind.SCRIPT,
-            "MySQL backup script",
-            "Create a consistent timestamped SQL dump of a MySQL database. Usage: [database] [user].",
-            """
-            #!/usr/bin/env bash
-            set -euo pipefail
-
-            db="${'$'}{1:-mydb}"
-            user="${'$'}{2:-root}"
-            out="mysql_${'$'}{db}_$(date +%Y%m%d_%H%M%S).sql"
-            mysqldump -u "${'$'}user" -p --single-transaction --databases "${'$'}db" > "${'$'}out"
-            echo "Backup written: ${'$'}out"
-            """.trimIndent(),
-        ),
-        BuiltInCommand(
-            "builtin-linux-postgres-backup",
-            "linux-backup",
-            CommandKind.SCRIPT,
-            "PostgreSQL backup script",
-            "Create a timestamped SQL dump of a PostgreSQL database. Usage: [database] [user].",
-            """
-            #!/usr/bin/env bash
-            set -euo pipefail
-
-            db="${'$'}{1:-mydb}"
-            user="${'$'}{2:-postgres}"
-            out="postgres_${'$'}{db}_$(date +%Y%m%d_%H%M%S).sql"
-            pg_dump -U "${'$'}user" "${'$'}db" > "${'$'}out"
-            echo "Backup written: ${'$'}out"
-            """.trimIndent(),
-        ),
-
-        // ---------------------------------------------------------------------------------------
         // Linux Ops
         // ---------------------------------------------------------------------------------------
         BuiltInCommand(
             "builtin-linux-docker-containers",
             "linux-ops",
-            CommandKind.COMMAND,
             "Docker containers",
             "List running containers with image and status columns.",
             """docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'""",
@@ -642,7 +930,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-service-status",
             "linux-ops",
-            CommandKind.COMMAND,
             "Service status",
             "Inspect a systemd unit without opening a pager.",
             "systemctl status nginx --no-pager",
@@ -650,7 +937,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-follow-journal",
             "linux-ops",
-            CommandKind.COMMAND,
             "Follow system journal",
             "Stream the latest system log messages.",
             "journalctl -f -n 50",
@@ -658,7 +944,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-process-overview",
             "linux-ops",
-            CommandKind.COMMAND,
             "Process overview",
             "Print a one-shot snapshot of active processes.",
             "top -b -n 1 | head -n 20",
@@ -666,7 +951,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-certificate-check",
             "linux-ops",
-            CommandKind.SCRIPT,
             "TLS certificate check script",
             "Check expiry dates for one or more HTTPS hosts. Usage: [host[:port] ...] [threshold_days].",
             """
@@ -718,7 +1002,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-docker-cleanup",
             "linux-ops",
-            CommandKind.SCRIPT,
             "Docker cleanup script",
             "Interactively prune stopped containers, dangling images, unused networks, and build cache. Usage: [-y].",
             """
@@ -754,7 +1037,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-logged-in-users",
             "linux-users",
-            CommandKind.COMMAND,
             "Logged-in users",
             "Show who is logged in and what they are running.",
             "w",
@@ -762,7 +1044,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-current-identity",
             "linux-users",
-            CommandKind.COMMAND,
             "Current identity",
             "Display the current user and group IDs.",
             "id",
@@ -770,7 +1051,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-sudo-permissions",
             "linux-users",
-            CommandKind.COMMAND,
             "Sudo permissions",
             "List commands allowed for the current user via sudo.",
             "sudo -l",
@@ -778,7 +1058,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-user-audit",
             "linux-users",
-            CommandKind.SCRIPT,
             "User audit script",
             "Summarize login users, recent logins, and sudo group membership.",
             """
@@ -803,7 +1082,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-system-errors",
             "linux-logs",
-            CommandKind.COMMAND,
             "System error logs",
             "Show the latest systemd error-level messages.",
             "journalctl -p err -n 50 --no-pager",
@@ -811,7 +1089,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-nginx-top-paths",
             "linux-logs",
-            CommandKind.COMMAND,
             "Nginx top paths",
             "Count the most requested paths in an Nginx access log.",
             "awk '{print ${'$'}7}' /var/log/nginx/access.log | sort | uniq -c | sort -nr | head -n 20",
@@ -819,7 +1096,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-nginx-status-codes",
             "linux-logs",
-            CommandKind.COMMAND,
             "Nginx status codes",
             "Count HTTP status codes in an Nginx access log.",
             "awk '{print ${'$'}9}' /var/log/nginx/access.log | sort | uniq -c | sort -nr",
@@ -827,7 +1103,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-watch-log",
             "linux-logs",
-            CommandKind.COMMAND,
             "Follow log file",
             "Stream new lines appended to a log file.",
             "tail -f /var/log/syslog",
@@ -835,7 +1110,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-nginx-log-analysis",
             "linux-logs",
-            CommandKind.SCRIPT,
             "Nginx log analysis script",
             "Summarize top paths, client addresses, and HTTP status codes. Usage: [log_file].",
             """
@@ -859,7 +1133,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-linux-error-log-alert",
             "linux-logs",
-            CommandKind.SCRIPT,
             "Error log alert script",
             "Count recent matches for a keyword in a log file. Usage: [log_file] [keyword].",
             """
@@ -884,7 +1157,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-windows-system-info",
             "windows",
-            CommandKind.COMMAND,
             "System information",
             "Display detailed Windows system information.",
             "systeminfo",
@@ -892,7 +1164,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-windows-network-config",
             "windows",
-            CommandKind.COMMAND,
             "Network configuration",
             "Show adapter addresses, gateways, and DNS servers.",
             "ipconfig /all",
@@ -900,7 +1171,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-windows-listening-ports",
             "windows",
-            CommandKind.COMMAND,
             "Listening ports",
             "List listening TCP ports and owning process IDs.",
             "netstat -ano | findstr LISTENING",
@@ -908,7 +1178,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-windows-running-services",
             "windows",
-            CommandKind.COMMAND,
             "Running services",
             "List currently running Windows services.",
             "Get-Service | Where-Object Status -eq 'Running' | Select-Object Name, DisplayName",
@@ -916,10 +1185,10 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-windows-system-report",
             "windows",
-            CommandKind.SCRIPT,
             "PowerShell system report script",
             "Collect Windows version, architecture, uptime, CPU, memory, and disk information.",
             """
+            # PowerShell system report
             ${'$'}ErrorActionPreference = 'SilentlyContinue'
 
             Write-Host "========== System report =========="
@@ -950,10 +1219,10 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-windows-ping-check",
             "windows",
-            CommandKind.SCRIPT,
             "PowerShell batch ping script",
             "Ping one or more hosts and print an up/down summary. Usage: host1 host2 ...",
             """
+            # PowerShell batch ping
             param(
                 [Parameter(ValueFromRemainingArguments = ${'$'}true)][string[]]${'$'}Hosts
             )
@@ -979,10 +1248,10 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-windows-disk-check",
             "windows",
-            CommandKind.SCRIPT,
             "PowerShell disk check script",
             "Report free space for local drives and flag drives below 10 percent free.",
             """
+            # PowerShell disk report
             ${'$'}drives = Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3"
             Write-Host "===== Disk check ====="
             ${'$'}warn = 0
@@ -1008,10 +1277,10 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-windows-service-check",
             "windows",
-            CommandKind.SCRIPT,
             "PowerShell service check script",
             "List running Windows services and their display names.",
             """
+            # PowerShell service check
             ${'$'}services = Get-Service | Where-Object { ${'$'}_.Status -eq 'Running' }
             Write-Host ("Running services: {0}" -f ${'$'}services.Count)
             ${'$'}services |
@@ -1023,10 +1292,10 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-windows-find-large-files",
             "windows",
-            CommandKind.SCRIPT,
             "PowerShell find large files script",
             "List the 20 largest files under the current directory with sizes in MB.",
             """
+            # PowerShell find large files
             Get-ChildItem -Path . -Recurse -File -ErrorAction SilentlyContinue |
                 Sort-Object Length -Descending |
                 Select-Object -First 20 FullName, @{n='MB';e={[math]::Round(${'$'}_.Length/1MB,1)}} |
@@ -1040,7 +1309,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-macos-version",
             "macos",
-            CommandKind.COMMAND,
             "macOS version",
             "Show the macOS version and CPU architecture.",
             "sw_vers && uname -m",
@@ -1048,7 +1316,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-macos-disk-usage",
             "macos",
-            CommandKind.COMMAND,
             "Disk usage",
             "Show mounted filesystem capacity.",
             "df -h",
@@ -1056,7 +1323,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-macos-listening-ports",
             "macos",
-            CommandKind.COMMAND,
             "Listening ports",
             "List TCP ports listening on the local machine.",
             "lsof -nP -iTCP -sTCP:LISTEN",
@@ -1064,7 +1330,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-macos-brew-upgrade",
             "macos",
-            CommandKind.COMMAND,
             "Update Homebrew",
             "Refresh package metadata and upgrade installed formulae.",
             "brew update && brew upgrade",
@@ -1072,7 +1337,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-macos-network-services",
             "macos",
-            CommandKind.COMMAND,
             "Network services list",
             "List all configured macOS network services.",
             "networksetup -listallnetworkservices",
@@ -1080,7 +1344,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-macos-system-report",
             "macos",
-            CommandKind.SCRIPT,
             "macOS system report script",
             "Collect macOS version, hardware model, memory, disk, and interface details.",
             """
@@ -1106,7 +1369,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-macos-cleanup",
             "macos",
-            CommandKind.SCRIPT,
             "macOS cleanup script",
             "Prune Homebrew cache, old user caches/logs, and Trash with confirmation. Usage: [-y].",
             """
@@ -1143,7 +1405,6 @@ object CommandCatalog {
         BuiltInCommand(
             "builtin-macos-service-check",
             "macos",
-            CommandKind.SCRIPT,
             "macOS service check script",
             "List loaded launchd services from the current user domain.",
             """
@@ -1161,7 +1422,6 @@ object CommandCatalog {
             name = item.name,
             content = item.content,
             categoryId = item.categoryId,
-            kind = item.kind,
             builtIn = true,
             description = item.description,
         )

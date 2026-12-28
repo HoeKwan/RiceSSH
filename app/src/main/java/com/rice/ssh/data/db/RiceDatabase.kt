@@ -21,7 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ConnectionCounterEntity::class,
         DeletedItemEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = false,
 )
 /**
@@ -31,7 +31,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * port forwards, host keys, usage counters, and sync tombstones. Schema changes are applied
  * through explicit migrations so user data is preserved across released versions.
  *
- * Schema version: 7.
+ * Schema version: 8.
  */
 abstract class RiceDatabase : RoomDatabase() {
     /** Returns data-access methods for saved connections. */
@@ -103,7 +103,7 @@ abstract class RiceDatabase : RoomDatabase() {
         }
 
         /**
-         * Adds custom command categories and command/script type metadata.
+         * Adds custom command categories and migrates legacy custom category identifiers.
          *
          * The obsolete built-in `custom` category identifier is converted to the blank
          * uncategorized identifier so existing user-created entries remain uncategorized by
@@ -111,7 +111,6 @@ abstract class RiceDatabase : RoomDatabase() {
          */
         val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE snippets ADD COLUMN kind INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("UPDATE snippets SET categoryId = '' WHERE categoryId = 'custom'")
                 db.execSQL(
                     "UPDATE connections SET snippetCategories = " +
@@ -121,6 +120,34 @@ abstract class RiceDatabase : RoomDatabase() {
                     "CREATE TABLE IF NOT EXISTS command_categories (" +
                         "id TEXT NOT NULL, name TEXT NOT NULL, sortOrder INTEGER NOT NULL, " +
                         "modified INTEGER NOT NULL, PRIMARY KEY(id))",
+                )
+            }
+        }
+
+        /**
+         * Removes command/script type metadata and the retired Linux Backup category.
+         *
+         * The snippets table is rebuilt without the `kind` column so existing custom commands
+         * survive untouched. Entries and connection assignments referencing the removed
+         * `linux-backup` category fall back to the uncategorized state.
+         */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("UPDATE snippets SET categoryId = '' WHERE categoryId = 'linux-backup'")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS snippets_new (" +
+                        "id TEXT NOT NULL, name TEXT NOT NULL, content TEXT NOT NULL, " +
+                        "categoryId TEXT NOT NULL, modified INTEGER NOT NULL, PRIMARY KEY(id))",
+                )
+                db.execSQL(
+                    "INSERT INTO snippets_new (id, name, content, categoryId, modified) " +
+                        "SELECT id, name, content, categoryId, modified FROM snippets",
+                )
+                db.execSQL("DROP TABLE snippets")
+                db.execSQL("ALTER TABLE snippets_new RENAME TO snippets")
+                db.execSQL(
+                    "UPDATE connections SET snippetCategories = " +
+                        "TRIM(REPLACE(',' || snippetCategories || ',', ',linux-backup,', ','), ',')",
                 )
             }
         }
@@ -137,6 +164,6 @@ abstract class RiceDatabase : RoomDatabase() {
             context.applicationContext,
             RiceDatabase::class.java,
             "ricessh.db",
-        ).addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build()
+        ).addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build()
     }
 }

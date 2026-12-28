@@ -676,7 +676,6 @@ private fun SnippetEntity.toModel() = Snippet(
     name = name,
     content = content,
     categoryId = categoryId,
-    kind = CommandKind.fromStorage(kind),
     modified = modified,
 )
 
@@ -686,7 +685,6 @@ private fun Snippet.toEntity() = SnippetEntity(
     name = name,
     content = content,
     categoryId = categoryId,
-    kind = kind.storage,
     modified = modified,
 )
 

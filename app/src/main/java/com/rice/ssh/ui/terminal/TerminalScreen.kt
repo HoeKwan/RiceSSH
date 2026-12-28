@@ -123,12 +123,12 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rice.ssh.AppContainer
+import java.util.Base64
 import com.rice.ssh.R
 import com.rice.ssh.RiceApp
 import com.rice.ssh.data.CommandCatalog
 import com.rice.ssh.data.CommandCategory
 import com.rice.ssh.data.CommandEntry
-import com.rice.ssh.data.CommandKind
 import com.rice.ssh.data.Connection
 import com.rice.ssh.data.ConnectionType
 import com.rice.ssh.data.ForwardMode
@@ -547,7 +547,6 @@ class TerminalViewModel(private val container: AppContainer, private val arg: St
                     name = snippet.name,
                     content = snippet.content,
                     categoryId = snippet.categoryId,
-                    kind = snippet.kind,
                     builtIn = false,
                 )
             }
@@ -569,14 +568,54 @@ class TerminalViewModel(private val container: AppContainer, private val arg: St
         }
     }
 
-    /** Sends a command or script body to the session with normalized line endings. */
+    /** Sends a command or script to the session; scripts run as one here-doc batch. */
     fun runCommand(entry: CommandEntry) {
         val s = session ?: return
-        val payload = if (entry.content.endsWith("\n")) entry.content else entry.content + "\n"
-        s.transport.write(payload.replace("\r\n", "\n").replace("\n", "\r").toByteArray(Charsets.UTF_8))
+        val payload = commandPayload(entry)
+        s.transport.write((payload + "\n").replace("\r\n", "\n").replace("\n", "\r").toByteArray(Charsets.UTF_8))
     }
 
     }
+
+/**
+ * Builds terminal input for a command or script.
+ *
+ * Commands are sent as a single line. Scripts are streamed through one quoted here-doc so the
+ * remote shell collects the whole script before running it instead of executing line by line.
+ * PowerShell scripts are encoded as a single command because Windows shells do not support
+ * POSIX here-docs.
+ */
+private fun commandPayload(entry: CommandEntry): String {
+    val normalized = entry.content.replace("\r\n", "\n").trimEnd('\n')
+    if (!entry.isScript) return normalized
+    if (entry.isPowerShellScript) {
+        val encoded = Base64.getEncoder().encodeToString(normalized.toByteArray(Charsets.UTF_16LE))
+        return "powershell -NoLogo -NoProfile -EncodedCommand $encoded"
+    }
+    val interpreter = scriptInterpreter(normalized)
+    return "$interpreter <<'RICESSH_EOF'\n$normalized\nRICESSH_EOF"
+}
+
+/** Returns whether a script uses PowerShell based on its leading `#` header comment. */
+private val CommandEntry.isPowerShellScript: Boolean
+    get() = content.lineSequence().any { line ->
+        val trimmed = line.trimStart()
+        trimmed.startsWith("#") && trimmed.contains("PowerShell", ignoreCase = true)
+    }
+
+/** Extracts a safe interpreter name from a shebang, defaulting to bash. */
+private fun scriptInterpreter(content: String): String {
+    val first = content.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+    if (!first.startsWith("#!")) return "bash"
+    val tokens = first.removePrefix("#!").trim().split(Regex("\\s+"))
+    val firstToken = tokens.firstOrNull().orEmpty()
+    val candidate = if (firstToken.substringAfterLast('/') == "env") {
+        tokens.drop(1).firstOrNull { !it.startsWith("-") }.orEmpty()
+    } else {
+        firstToken.substringAfterLast('/')
+    }
+    return candidate.takeIf { it.matches(Regex("[A-Za-z0-9._-]+")) } ?: "bash"
+}
 
 /**
  * Full-screen interactive terminal route.
@@ -1091,8 +1130,6 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
                         } else {
                             vm.commandCategories.forEach { category ->
                                 val entries = vm.commandEntries.filter { it.categoryId == category.id }
-                                val commandCount = entries.count { it.kind == CommandKind.COMMAND }
-                                val scriptCount = entries.count { it.kind == CommandKind.SCRIPT }
                                 Row(
                                     Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
                                         .clickable { selectedCategoryId = category.id }
@@ -1107,7 +1144,7 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
                                             fontWeight = FontWeight.Medium,
                                         )
                                         Text(
-                                            stringResource(R.string.cmd_category_counts, commandCount, scriptCount),
+                                            stringResource(R.string.cmd_category_counts, entries.size),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -1118,7 +1155,7 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
                             if (uncategorized.isNotEmpty()) {
                                 CommandSectionLabel(CommandCatalog.categoryName("", chinese))
                                 uncategorized.forEach { entry ->
-                                    CommandMenuRow(entry = entry, showKind = true) {
+                                    CommandMenuRow(entry = entry) {
                                         vm.runCommand(entry)
                                         snippetsOpen = false
                                         selectedCategoryId = null
@@ -1132,31 +1169,15 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
                             selectedCategoryId = null
                         }
                         val entries = vm.commandEntries.filter { it.categoryId == activeCategoryId }
-                        val commands = entries.filter { it.kind == CommandKind.COMMAND }
-                        val scripts = entries.filter { it.kind == CommandKind.SCRIPT }
                         if (entries.isEmpty()) {
                             CommandEmptyMessage(stringResource(R.string.cmd_none))
                         } else {
-                            if (commands.isNotEmpty()) {
-                                CommandSectionLabel(stringResource(R.string.cmd_kind_command))
-                                commands.forEach { entry ->
-                                    CommandMenuRow(entry = entry, showKind = false) {
-                                        vm.runCommand(entry)
-                                        snippetsOpen = false
-                                        selectedCategoryId = null
-                                        menuOpen = false
-                                    }
-                                }
-                            }
-                            if (scripts.isNotEmpty()) {
-                                CommandSectionLabel(stringResource(R.string.cmd_kind_script))
-                                scripts.forEach { entry ->
-                                    CommandMenuRow(entry = entry, showKind = false) {
-                                        vm.runCommand(entry)
-                                        snippetsOpen = false
-                                        selectedCategoryId = null
-                                        menuOpen = false
-                                    }
+                            entries.forEach { entry ->
+                                CommandMenuRow(entry = entry) {
+                                    vm.runCommand(entry)
+                                    snippetsOpen = false
+                                    selectedCategoryId = null
+                                    menuOpen = false
                                 }
                             }
                         }
@@ -1239,7 +1260,6 @@ private fun CommandEmptyMessage(text: String) {
 /** Clickable command or script row shown inside the terminal menu dialog. */
 private fun CommandMenuRow(
     entry: CommandEntry,
-    showKind: Boolean,
     onClick: () -> Unit,
 ) {
     Row(
@@ -1248,28 +1268,20 @@ private fun CommandMenuRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    entry.displayName.ifBlank { stringResource(R.string.sn_unnamed) },
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (showKind) {
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        stringResource(if (entry.kind == CommandKind.SCRIPT) R.string.cmd_kind_script else R.string.cmd_kind_command),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
             Text(
-                entry.content,
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                entry.displayName.ifBlank { stringResource(R.string.sn_unnamed) },
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
+            if (!entry.isScript) {
+                Text(
+                    entry.content,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

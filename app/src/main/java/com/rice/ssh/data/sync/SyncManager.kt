@@ -158,7 +158,6 @@ data class SnippetPayload(
     val name: String = "",
     val content: String = "",
     val categoryId: String = UNCATEGORIZED_COMMAND_CATEGORY_ID,
-    val kind: Int = 0,
 )
 
 @Serializable
@@ -445,18 +444,17 @@ class SyncManager(
                     id = item.id,
                     name = p.name,
                     content = p.content,
-                    categoryId = if (p.categoryId.isBlank() || p.categoryId == "custom") {
+                    categoryId = if (p.categoryId.isBlank() || p.categoryId == "custom" || p.categoryId == "linux-backup") {
                         UNCATEGORIZED_COMMAND_CATEGORY_ID
                     } else {
                         p.categoryId
                     },
-                    kind = p.kind,
                     modified = item.modified,
                 )
             },
             encode = { entity ->
                 val e = entity as SnippetEntity
-                json.encodeToString(SnippetPayload(e.name, e.content, e.categoryId, e.kind))
+                json.encodeToString(SnippetPayload(e.name, e.content, e.categoryId))
             },
             applyLocal = { entity -> snippets.upsertRaw(entity as SnippetEntity) },
             deleteLocal = { id -> snippets.deleteRaw(id) },

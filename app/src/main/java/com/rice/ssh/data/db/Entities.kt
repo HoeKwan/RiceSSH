@@ -144,7 +144,6 @@ data class SshKeyEntity(
  * @property name Command or script display name.
  * @property content Command or script body.
  * @property categoryId Owning category identifier, or blank when uncategorized.
- * @property kind Persisted [com.rice.ssh.data.CommandKind] integer.
  * @property modified Last modification timestamp for sync.
  */
 @Entity(tableName = "snippets")
@@ -153,7 +152,6 @@ data class SnippetEntity(
     val name: String,
     val content: String,
     val categoryId: String = com.rice.ssh.data.UNCATEGORIZED_COMMAND_CATEGORY_ID,
-    val kind: Int = 0,
     val modified: Long,
 )
 

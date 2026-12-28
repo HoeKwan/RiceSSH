@@ -138,7 +138,6 @@ class ConnectionEditViewModel(private val container: AppContainer, private val c
                     name = snippet.name,
                     content = snippet.content,
                     categoryId = snippet.categoryId,
-                    kind = snippet.kind,
                     builtIn = false,
                 )
             }

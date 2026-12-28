@@ -161,7 +161,6 @@
     <string name="cmd_search_clear">Clear search</string>
     <string name="cmd_category_all">All categories</string>
     <string name="cmd_category_disabled">Category disabled</string>
-    <string name="cmd_category_disabled_hint">Enable this category to view and use its commands and scripts.</string>
     <string name="cmd_category_count">%1$d items</string>
     <string name="cmd_category_toggle">Enable category</string>
     <string name="cmd_badge_builtin">Built-in</string>
@@ -175,18 +174,13 @@
     <string name="cmd_no_matches_desc">Try another keyword, category, or source filter</string>
     <string name="cmd_category">Category</string>
     <string name="cmd_duplicate_suffix">copy</string>
-    <string name="cmd_type">Type</string>
-    <string name="cmd_type_all">All types</string>
-    <string name="cmd_kind_command">Command</string>
-    <string name="cmd_kind_script">Script</string>
     <string name="cmd_new_category">New category</string>
     <string name="cmd_new_category_title">New category</string>
     <string name="cmd_category_name">Category name</string>
     <string name="cmd_category_name_hint">e.g. Daily maintenance</string>
     <string name="cmd_category_added">Category added</string>
-    <string name="cmd_category_counts">%1$d commands · %2$d scripts</string>
+    <string name="cmd_category_counts">%1$d items</string>
     <string name="cmd_category_empty">No commands or scripts in this category</string>
-    <string name="cmd_detail_type">Type</string>
     <string name="cmd_none">None</string>
     <string name="lock_pattern">Pattern</string>
     <string name="lock_pin">PIN</string>
