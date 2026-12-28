@@ -1156,9 +1156,7 @@ private fun LanDiscoverySection(
     onConnect: (DiscoveredSshHost) -> Unit,
     onSave: (DiscoveredSshHost) -> Unit,
 ) {
-    RiceCard(
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-    ) {
+    RiceCard {
         if (hosts.isEmpty()) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
