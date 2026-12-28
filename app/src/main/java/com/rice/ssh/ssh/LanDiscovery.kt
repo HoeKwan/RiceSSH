@@ -5,15 +5,15 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import android.net.nsd.NsdManager
-import android.net.nsd.NsdServiceInfo
 import android.os.Handler
 import android.os.Looper
 import com.rice.ssh.data.Connection
 import com.rice.ssh.data.ConnectionType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import java.util.ArrayDeque
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.NetworkInterface
 
 /**
  * SSH host discovered through mDNS/DNS-SD on the local network.
@@ -51,15 +51,15 @@ data class DiscoveredSshHost(
 }
 
 /**
- * Discovers SSH servers advertised through mDNS/DNS-SD (`_ssh._tcp`).
+ * Manages local SSH discovery while the device is connected to Wi-Fi.
  *
- * NsdManager only allows one service resolution to be active at a time on some Android
- * versions, so found services are resolved sequentially through a main-thread queue. All state
- * mutation is marshalled onto the main looper to keep callbacks and UI snapshots consistent.
+ * Discovery combines multicast DNS (`_ssh._tcp.local`) with a constrained TCP/22 sweep of the
+ * local `/24` subnet as a fallback for devices whose Wi-Fi stack filters or de-prioritizes
+ * multicast traffic. Both probes are bound to the active Wi-Fi network, so discovery never runs
+ * over cellular data and still works when Android's default route is mobile data.
  */
 class LanDiscoveryManager(context: Context) {
     private val appContext = context.applicationContext
-    private val nsdManager = appContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
     private val connectivityManager =
         appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     private val handler = Handler(Looper.getMainLooper())
@@ -76,25 +76,32 @@ class LanDiscoveryManager(context: Context) {
     /** Whether the device is currently connected to a Wi-Fi network. */
     val wifiAvailable: StateFlow<Boolean> = _wifiAvailable
 
+    private var mdnsHosts: List<DiscoveredSshHost> = emptyList()
+    private var subnetHosts: List<DiscoveredSshHost> = emptyList()
+
     private val mdnsScanner = MdnsSshScanner(appContext) { hosts ->
         handler.post {
-            if (desired) {
+            if (desired && active) {
                 mdnsHosts = hosts
                 publish()
             }
         }
     }
-    private var mdnsHosts: List<DiscoveredSshHost> = emptyList()
 
-    private var discoveryListener: NsdManager.DiscoveryListener? = null
-    private var resolveListener: NsdManager.ResolveListener? = null
-    private var resolving = false
-    private var generation = 0
+    private val subnetScanner = LanSubnetScanner(appContext) { hosts ->
+        handler.post {
+            if (desired && active) {
+                subnetHosts = hosts
+                publish()
+            }
+        }
+    }
+
     @Volatile
     private var desired = false
+    private var active = false
+    private var generation = 0
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
-    private val resolveQueue = ArrayDeque<NsdServiceInfo>()
-    private val found = LinkedHashMap<String, DiscoveredSshHost>()
 
     /** Starts discovery when the device is connected to Wi-Fi; waits for Wi-Fi otherwise. */
     fun start() {
@@ -121,7 +128,8 @@ class LanDiscoveryManager(context: Context) {
         handler.post {
             registerWifiCallback()
             stopInternal()
-            handler.postDelayed({ if (desired) syncWifiState() }, 300L)
+            val gen = generation
+            handler.postDelayed({ if (desired && gen == generation) syncWifiState() }, 300L)
         }
     }
 
@@ -165,9 +173,18 @@ class LanDiscoveryManager(context: Context) {
         val cm = connectivityManager ?: return false
         @Suppress("DEPRECATION")
         val networks = cm.allNetworks
-        return networks.any { network ->
+        val fromManager = networks.any { network ->
             cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         }
+        if (fromManager) return true
+        return runCatching {
+            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().any { iface ->
+                iface.isUp && !iface.isLoopback &&
+                    (iface.name.startsWith("wlan", ignoreCase = true) ||
+                        iface.name.startsWith("wifi", ignoreCase = true)) &&
+                    iface.inetAddresses.toList().any { it is Inet4Address && !it.isLinkLocalAddress }
+            }
+        }.getOrDefault(false)
     }
 
     private fun syncWifiState() {
@@ -181,178 +198,88 @@ class LanDiscoveryManager(context: Context) {
     }
 
     private fun startInternal() {
+        if (active) return
         if (!detectWifi()) {
             _wifiAvailable.value = false
-            stopInternal()
             return
         }
-        if (discoveryListener != null) return
-        mdnsScanner.start()
-        val nm = nsdManager
-        if (nm == null) {
-            _scanning.value = true
-            return
-        }
+        active = true
         val gen = ++generation
-        found.clear()
         mdnsHosts = emptyList()
+        subnetHosts = emptyList()
         _hosts.value = emptyList()
-        resolveQueue.clear()
-        resolving = false
-        resolveListener = null
-
-        val listener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(serviceType: String) {
-                handler.post { if (gen == generation) _scanning.value = true }
-            }
-
-            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                handler.post {
-                    if (gen != generation) return@post
-                    val key = serviceInfo.serviceName.orEmpty()
-                    if (resolveQueue.none { it.serviceName == key }) resolveQueue.addLast(serviceInfo)
-                    resolveNext(gen)
-                }
-            }
-
-            override fun onServiceLost(serviceInfo: NsdServiceInfo) {
-                handler.post {
-                    if (gen != generation) return@post
-                    val key = serviceKey(serviceInfo.serviceName.orEmpty())
-                    if (found.remove(key) != null) publish()
-                }
-            }
-
-            override fun onDiscoveryStopped(serviceType: String) {
-                handler.post {
-                    if (discoveryListener === this && gen == generation) {
-                        discoveryListener = null
-                        _scanning.value = false
-                    }
-                }
-            }
-
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                handler.post {
-                    if (discoveryListener === this) {
-                        discoveryListener = null
-                        _scanning.value = false
-                    }
-                }
-            }
-
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
-                handler.post {
-                    if (discoveryListener === this) {
-                        discoveryListener = null
-                        _scanning.value = false
-                    }
-                }
-            }
-        }
-        discoveryListener = listener
         _scanning.value = true
-        try {
-            nm.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
-        } catch (_: Throwable) {
-            if (discoveryListener === listener) discoveryListener = null
-            _scanning.value = false
-        }
+        mdnsScanner.start()
+        // Let mDNS answer first (it supplies friendly host names); if no service answers shortly
+        // after start, sweep the local subnet for TCP port 22 as a fallback.
+        handler.postDelayed({
+            if (desired && active && gen == generation) {
+                subnetScanner.start()
+            }
+        }, 1200L)
     }
 
     private fun stopInternal() {
         generation++
+        active = false
         mdnsScanner.stop()
+        subnetScanner.stop()
         mdnsHosts = emptyList()
-        val listener = discoveryListener
-        discoveryListener = null
-        resolveListener = null
-        resolving = false
-        resolveQueue.clear()
-        if (listener != null) {
-            try {
-                nsdManager?.stopServiceDiscovery(listener)
-            } catch (_: Throwable) {
-            }
-        }
+        subnetHosts = emptyList()
+        if (_hosts.value.isNotEmpty()) _hosts.value = emptyList()
         _scanning.value = false
-        if (found.isNotEmpty() || _hosts.value.isNotEmpty()) {
-            found.clear()
-            _hosts.value = emptyList()
-        }
-    }
-
-    private fun resolveNext(gen: Int) {
-        if (resolving || resolveQueue.isEmpty()) return
-        val nm = nsdManager ?: return
-        val info = resolveQueue.removeFirst()
-        resolving = true
-        val listener = object : NsdManager.ResolveListener {
-            override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
-                handler.post {
-                    if (gen == generation) {
-                        resolving = false
-                        resolveListener = null
-                        resolveNext(gen)
-                    }
-                }
-            }
-
-            override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
-                handler.post {
-                    if (gen != generation) return@post
-                    resolving = false
-                    resolveListener = null
-                    addResolved(serviceInfo)
-                    resolveNext(gen)
-                }
-            }
-        }
-        resolveListener = listener
-        try {
-            nm.resolveService(info, listener)
-        } catch (_: Throwable) {
-            resolving = false
-            resolveListener = null
-            resolveNext(gen)
-        }
-    }
-
-    private fun addResolved(info: NsdServiceInfo) {
-        val inet = info.host ?: return
-        val rawAddress = inet.hostAddress?.substringBefore('%')?.trim().orEmpty()
-        if (rawAddress.isEmpty()) return
-        val port = info.port.takeIf { it in 1..65535 } ?: 22
-        val name = info.serviceName.orEmpty().trim().trimEnd('.').ifBlank { rawAddress }
-        val hostnames = buildSet {
-            listOfNotNull(
-                runCatching { inet.canonicalHostName }.getOrNull(),
-                runCatching { inet.hostName }.getOrNull(),
-            ).forEach { value ->
-                val clean = value?.trim()?.trimEnd('.')
-                if (!clean.isNullOrEmpty() && clean != rawAddress) add(clean)
-            }
-        }
-        val key = serviceKey(name)
-        found[key] = DiscoveredSshHost(name, rawAddress, port, hostnames)
-        publish()
     }
 
     private fun publish() {
         val merged = LinkedHashMap<String, DiscoveredSshHost>()
-        for (host in mdnsHosts) {
+        for (host in subnetHosts) {
             merged["${host.address.lowercase()}|${host.port}"] = host
         }
-        for (host in found.values) {
+        for (host in mdnsHosts) {
             merged["${host.address.lowercase()}|${host.port}"] = host
         }
         _hosts.value = merged.values.sortedWith(compareBy({ it.displayName.lowercase() }, { it.address }))
     }
+}
 
-    private fun serviceKey(name: String): String = name.trim().trimEnd('.').lowercase()
+/** Active Wi-Fi network binding and its local IPv4 interface, when available. */
+internal data class WifiNetworkTarget(
+    val network: Network?,
+    val iface: NetworkInterface,
+    val address: Inet4Address?,
+)
 
-    private companion object {
-        /** Fully-qualified DNS-SD service type; Android NsdManager requires the trailing dot. */
-        const val SERVICE_TYPE = "_ssh._tcp."
+/**
+ * Resolves the active Wi-Fi network and interface so discovery sockets can be bound explicitly
+ * to Wi-Fi instead of following Android's default route (which may be cellular data).
+ */
+internal fun Context.findWifiNetworkTarget(): WifiNetworkTarget? {
+    val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    if (cm != null) {
+        @Suppress("DEPRECATION")
+        val networks = runCatching { cm.allNetworks }.getOrNull() ?: emptyArray()
+        for (network in networks) {
+            val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull() ?: continue
+            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue
+            val props = runCatching { cm.getLinkProperties(network) }.getOrNull()
+            val addresses = props?.linkAddresses?.map { it.address }.orEmpty()
+            val ipv4 = addresses.filterIsInstance<Inet4Address>()
+                .firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
+            val any = ipv4 ?: addresses.firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
+            val iface = any?.let { runCatching { NetworkInterface.getByInetAddress(it) }.getOrNull() }
+            if (iface != null) return WifiNetworkTarget(network, iface, ipv4)
+        }
     }
+    val interfaces = runCatching { NetworkInterface.getNetworkInterfaces()?.toList().orEmpty() }
+        .getOrDefault(emptyList())
+    for (iface in interfaces) {
+        if (!iface.isUp || iface.isLoopback) continue
+        val name = iface.name.lowercase()
+        if (!name.startsWith("wlan") && !name.startsWith("wifi")) continue
+        val ipv4 = runCatching { iface.inetAddresses.toList() }.getOrDefault(emptyList())
+            .filterIsInstance<Inet4Address>()
+            .firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
+        return WifiNetworkTarget(null, iface, ipv4)
+    }
+    return null
 }
