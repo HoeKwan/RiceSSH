@@ -69,7 +69,6 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
  * @property hostSortMode Device-local host list sort mode.
  * @property disabledCommandCategories Device-local set of disabled command and script categories.
  * @property lanDiscoveryEnabled Whether local mDNS SSH host discovery is enabled on the home screen.
- * @property lanDiscoveryIntroSeen Whether the local discovery introduction dialog has been shown.
  * @property settingsModified Timestamp of the last local settings edit, used for last-write-wins sync.
  */
 data class AppSettings(
@@ -122,7 +121,6 @@ data class AppSettings(
     val hostSortMode: Int = HOST_SORT_NAME,
     val disabledCommandCategories: Set<String> = emptySet(),
     val lanDiscoveryEnabled: Boolean = true,
-    val lanDiscoveryIntroSeen: Boolean = false,
     val settingsModified: Long = 0L,
 ) {
     companion object {
@@ -202,7 +200,6 @@ class AppPrefs(private val context: Context) {
         val hostSortMode = intPreferencesKey("home:host_sort_mode")
         val disabledCommandCategories = stringSetPreferencesKey("commands:disabled_categories")
         val lanDiscoveryEnabled = booleanPreferencesKey("lan_discovery:enabled")
-        val lanDiscoveryIntroSeen = booleanPreferencesKey("lan_discovery:intro_seen")
         val settingsModified = longPreferencesKey("sync:settings_modified")
     }
 
@@ -261,7 +258,6 @@ class AppPrefs(private val context: Context) {
             ?: AppSettings.HOST_SORT_NAME,
         disabledCommandCategories = this[Keys.disabledCommandCategories] ?: emptySet(),
         lanDiscoveryEnabled = this[Keys.lanDiscoveryEnabled] ?: true,
-        lanDiscoveryIntroSeen = this[Keys.lanDiscoveryIntroSeen] ?: false,
         settingsModified = this[Keys.settingsModified] ?: 0L,
     )
 
@@ -400,11 +396,6 @@ class AppPrefs(private val context: Context) {
      */
     suspend fun setLanDiscoveryEnabled(enabled: Boolean) = edit(settingModified = false) {
         it[Keys.lanDiscoveryEnabled] = enabled
-    }
-
-    /** Marks the local discovery introduction dialog as seen on this device. */
-    suspend fun setLanDiscoveryIntroSeen(seen: Boolean = true) = edit(settingModified = false) {
-        it[Keys.lanDiscoveryIntroSeen] = seen
     }
 
     /**

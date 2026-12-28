@@ -77,11 +77,6 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     /** Restarts local network discovery to refresh advertisements. */
     fun restartLanDiscovery() = lanDiscovery.restart()
 
-    /** Marks the local discovery introduction dialog as seen. */
-    fun markLanDiscoveryIntroSeen() {
-        viewModelScope.launch { container.prefs.setLanDiscoveryIntroSeen(true) }
-    }
-
     /** Saves a discovered SSH host as a new connection if no matching saved host exists. */
     fun saveDiscoveredHost(host: DiscoveredSshHost) {
         viewModelScope.launch {
