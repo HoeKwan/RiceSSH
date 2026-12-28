@@ -214,6 +214,7 @@ data class Snippet(
     val name: String = "",
     val content: String = "",
     val categoryId: String = UNCATEGORIZED_COMMAND_CATEGORY_ID,
+    val description: String = "",
     val modified: Long = 0L,
 ) {
     /** Returns the name, or the script body when the name is blank. */

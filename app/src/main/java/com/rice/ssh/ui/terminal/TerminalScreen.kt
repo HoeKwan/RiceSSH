@@ -547,6 +547,7 @@ class TerminalViewModel(private val container: AppContainer, private val arg: St
                     name = snippet.name,
                     content = snippet.content,
                     categoryId = snippet.categoryId,
+                    description = snippet.description.ifBlank { null },
                     builtIn = false,
                 )
             }
@@ -568,33 +569,57 @@ class TerminalViewModel(private val container: AppContainer, private val arg: St
         }
     }
 
-    /** Sends a command or script to the session; scripts run as one here-doc batch. */
+    /**
+     * Sends a command or script to the session.
+     *
+     * Single-line commands are written directly. Scripts are encoded into the active shell and
+     * sent as a hidden payload with terminal echo disabled, so script text does not mix
+     * with command output. Echo is restored when the script finishes or is interrupted.
+     */
     fun runCommand(entry: CommandEntry) {
         val s = session ?: return
-        val payload = commandPayload(entry)
-        s.transport.write((payload + "\n").replace("\r\n", "\n").replace("\n", "\r").toByteArray(Charsets.UTF_8))
+        if (!entry.isScript) {
+            s.transport.write(terminalBytes(entry.content.replace("\r\n", "\n") + "\n"))
+            return
+        }
+        val normalized = entry.content.replace("\r\n", "\n").trimEnd('\n')
+        if (entry.isPowerShellScript) {
+            val encoded = Base64.getEncoder().encodeToString(normalized.toByteArray(Charsets.UTF_16LE))
+            s.transport.write(terminalBytes("powershell -NoLogo -NoProfile -EncodedCommand $encoded\n"))
+            return
+        }
+        val interpreter = scriptInterpreter(normalized)
+        val encoded = Base64.getEncoder().encodeToString(normalized.toByteArray(Charsets.UTF_8))
+        val evalFlag = when {
+            interpreter.startsWith("python") -> "-c"
+            interpreter in setOf("node", "nodejs", "perl", "ruby") -> "-e"
+            else -> "-c"
+        }
+        val decode = "s=\$(printf '%s' \"\$b\" | base64 -d 2>/dev/null) || " +
+            "s=\$(printf '%s' \"\$b\" | base64 -D 2>/dev/null)"
+        val runPart = "trap 'stty echo; trap - INT' INT; $decode; " +
+            "$interpreter $evalFlag \"\$s\"; stty echo; trap - INT"
+        val chunks = encoded.chunked(1500)
+        val scriptLines = buildList {
+            if (chunks.size == 1) {
+                add("b='${chunks[0]}'; $runPart")
+            } else {
+                add("b='${chunks[0]}'")
+                chunks.drop(1).forEach { chunk -> add("b=\"\$b$chunk\"") }
+                add(runPart)
+            }
+        }
+        viewModelScope.launch {
+            s.transport.write(terminalBytes("stty -echo 2>/dev/null; printf '\\033[1A\\033[2K\\r'\n"))
+            delay(180)
+            s.transport.write(terminalBytes(scriptLines.joinToString("\n") + "\n"))
+        }
     }
 
+    /** Converts LF text to CRLF bytes expected by interactive remote shells. */
+    private fun terminalBytes(text: String): ByteArray =
+        text.replace("\r\n", "\n").replace("\n", "\r").toByteArray(Charsets.UTF_8)
     }
-
-/**
- * Builds terminal input for a command or script.
- *
- * Commands are sent as a single line. Scripts are streamed through one quoted here-doc so the
- * remote shell collects the whole script before running it instead of executing line by line.
- * PowerShell scripts are encoded as a single command because Windows shells do not support
- * POSIX here-docs.
- */
-private fun commandPayload(entry: CommandEntry): String {
-    val normalized = entry.content.replace("\r\n", "\n").trimEnd('\n')
-    if (!entry.isScript) return normalized
-    if (entry.isPowerShellScript) {
-        val encoded = Base64.getEncoder().encodeToString(normalized.toByteArray(Charsets.UTF_16LE))
-        return "powershell -NoLogo -NoProfile -EncodedCommand $encoded"
-    }
-    val interpreter = scriptInterpreter(normalized)
-    return "$interpreter <<'RICESSH_EOF'\n$normalized\nRICESSH_EOF"
-}
 
 /** Returns whether a script uses PowerShell based on its leading `#` header comment. */
 private val CommandEntry.isPowerShellScript: Boolean
@@ -1274,12 +1299,19 @@ private fun CommandMenuRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (!entry.isScript) {
+            val subtitle = entry.description?.takeIf { it.isNotBlank() }
+                ?: entry.content.takeIf { !entry.isScript }?.takeIf { it.isNotBlank() }
+            if (subtitle != null) {
                 Text(
-                    entry.content,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    subtitle,
+                    style = if (entry.description.isNullOrBlank() && !entry.isScript) {
+                        MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                    } else {
+                        MaterialTheme.typography.bodySmall
+                    },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

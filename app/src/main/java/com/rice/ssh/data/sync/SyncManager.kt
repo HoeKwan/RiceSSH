@@ -158,6 +158,7 @@ data class SnippetPayload(
     val name: String = "",
     val content: String = "",
     val categoryId: String = UNCATEGORIZED_COMMAND_CATEGORY_ID,
+    val description: String = "",
 )
 
 @Serializable
@@ -449,12 +450,13 @@ class SyncManager(
                     } else {
                         p.categoryId
                     },
+                    description = p.description,
                     modified = item.modified,
                 )
             },
             encode = { entity ->
                 val e = entity as SnippetEntity
-                json.encodeToString(SnippetPayload(e.name, e.content, e.categoryId))
+                json.encodeToString(SnippetPayload(e.name, e.content, e.categoryId, e.description))
             },
             applyLocal = { entity -> snippets.upsertRaw(entity as SnippetEntity) },
             deleteLocal = { id -> snippets.deleteRaw(id) },

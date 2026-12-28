@@ -21,7 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ConnectionCounterEntity::class,
         DeletedItemEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = false,
 )
 /**
@@ -31,7 +31,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * port forwards, host keys, usage counters, and sync tombstones. Schema changes are applied
  * through explicit migrations so user data is preserved across released versions.
  *
- * Schema version: 8.
+ * Schema version: 9.
  */
 abstract class RiceDatabase : RoomDatabase() {
     /** Returns data-access methods for saved connections. */
@@ -153,6 +153,29 @@ abstract class RiceDatabase : RoomDatabase() {
         }
 
         /**
+         * Adds the optional [SnippetEntity.description] column used by custom commands.
+         *
+         * The table is rebuilt to match Room's generated schema exactly while preserving
+         * existing rows with an empty description.
+         */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS snippets_new (" +
+                        "id TEXT NOT NULL, name TEXT NOT NULL, content TEXT NOT NULL, " +
+                        "categoryId TEXT NOT NULL, description TEXT NOT NULL, " +
+                        "modified INTEGER NOT NULL, PRIMARY KEY(id))",
+                )
+                db.execSQL(
+                    "INSERT INTO snippets_new (id, name, content, categoryId, description, modified) " +
+                        "SELECT id, name, content, categoryId, '', modified FROM snippets",
+                )
+                db.execSQL("DROP TABLE snippets")
+                db.execSQL("ALTER TABLE snippets_new RENAME TO snippets")
+            }
+        }
+
+        /**
          * Builds the Room database and registers all schema migrations.
          *
          * The database file is named `ricessh.db`.
@@ -164,6 +187,6 @@ abstract class RiceDatabase : RoomDatabase() {
             context.applicationContext,
             RiceDatabase::class.java,
             "ricessh.db",
-        ).addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build()
+        ).addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9).build()
     }
 }

@@ -222,53 +222,43 @@ object CommandCatalog {
             "builtin-linux-cpu-monitor",
             "linux-system",
             "CPU monitor script",
-            "Print periodic snapshots of CPU usage and top processes. Arguments: interval, count.",
+            "Print a one-shot snapshot of CPU usage and the top processes.",
             """
             #!/usr/bin/env bash
-            interval="${'$'}{1:-2}"
-            count="${'$'}{2:-0}"
+            # Print a one-shot CPU usage snapshot.
+            set -uo pipefail
 
-            trap 'echo; exit 0' INT
-
-            i=0
-            while true; do
-                clear
-                echo "===== CPU monitor $(date '+%F %T') ====="
-                top -bn1 2>/dev/null | grep "Cpu(s)" | head -n 1 || true
-                ps -eo pid,ppid,user,pcpu,pmem,etime,comm --sort=-pcpu 2>/dev/null | head -n 11
-                i=$((i + 1))
-                if [ "${'$'}count" -gt 0 ] && [ "${'$'}i" -ge "${'$'}count" ]; then
-                    break
-                fi
-                sleep "${'$'}interval"
-            done
+            echo "===== CPU monitor $(date '+%F %T') ====="
+            top -bn1 2>/dev/null | grep "Cpu(s)" | head -n 1 || true
+            echo ""
+            echo "-- Top processes by CPU --"
+            ps -eo pid,ppid,user,pcpu,pmem,etime,comm --sort=-pcpu 2>/dev/null | head -n 11
             """.trimIndent(),
         ),
         BuiltInCommand(
             "builtin-linux-memory-monitor",
             "linux-system",
             "Memory monitor script",
-            "Show memory usage and the top ten memory consumers, alerting above a threshold. Usage: [threshold_percent].",
+            "Show memory usage, top consumers, and warn when usage reaches 80%.",
             """
             #!/usr/bin/env bash
-            # Monitor memory usage and alert when the threshold is reached.
+            # Show memory usage and warn when it reaches 80%.
             set -uo pipefail
 
-            threshold="${'$'}{1:-80}"
+            threshold=80
             echo "===== Memory monitor $(date '+%F %T') ====="
             free -h 2>/dev/null || vm_stat 2>/dev/null || true
 
             used_pct=$(free -m 2>/dev/null | awk '/Mem:/{printf "%.0f", ${'$'}3/${'$'}2*100}')
             echo ""
-            echo "Usage: ${'$'}{used_pct:-unknown}% (threshold ${'$'}{threshold}%)"
+            echo "Usage: ${'$'}{used_pct:-unknown}% (warn at ${'$'}{threshold}%)"
             echo ""
             echo "----- Top 10 memory processes -----"
             ps -eo pid,user,rss,pmem,comm --sort=-rss 2>/dev/null | head -n 11
 
             if [ -n "${'$'}{used_pct:-}" ] && [ "${'$'}used_pct" -ge "${'$'}threshold" ]; then
                 echo ""
-                echo "[WARNING] Memory usage ${'$'}{used_pct}% reached threshold ${'$'}{threshold}%"
-                exit 1
+                echo "[WARNING] Memory usage ${'$'}{used_pct}% reached ${'$'}{threshold}%"
             fi
             """.trimIndent(),
         ),
@@ -276,62 +266,48 @@ object CommandCatalog {
             "builtin-linux-disk-check",
             "linux-system",
             "Disk threshold check script",
-            "Report filesystem usage and exit with an alert above a threshold. Usage: [threshold_percent].",
+            "Report filesystem usage and flag mounts at or above 80% utilization.",
             """
             #!/usr/bin/env bash
-            # Check filesystem utilization against a configurable threshold.
+            # Report filesystem usage and flag mounts at or above 80%.
             set -uo pipefail
 
-            threshold="${'$'}{1:-80}"
-            exit_code=0
+            threshold=80
             echo "===== Disk usage check $(date '+%F %T') ====="
-            printf "%-24s %8s %8s %6s %s\n" "Filesystem" "Size" "Used" "Use%" "Mounted on"
-            df -hP 2>/dev/null | awk 'NR>1 && !/tmpfs|devtmpfs|overlay|squashfs|loop/ {
-                gsub("%","",${'$'}5)
-                printf "%-24s %8s %8s %5s%% %s\n", ${'$'}1, ${'$'}2, ${'$'}3, ${'$'}5, ${'$'}6
-            }'
-
             echo ""
-            while read -r usage mount; do
-                [ -z "${'$'}usage" ] && continue
-                if [ "${'$'}usage" -ge "${'$'}threshold" ]; then
-                    echo "[WARNING] ${'$'}mount usage ${'$'}{usage}% exceeds threshold ${'$'}{threshold}%"
-                    exit_code=1
-                fi
-            done < <(df -P 2>/dev/null | awk 'NR>1 && !/tmpfs|devtmpfs|overlay|squashfs|loop/ {gsub("%","",${'$'}5); print ${'$'}5, ${'$'}6}')
-            exit "${'$'}exit_code"
+            df -hP 2>/dev/null | awk -v threshold="${'$'}threshold" 'NR==1 {print; next} /tmpfs|devtmpfs|overlay|squashfs|loop/ {next} {
+                usage = ${'$'}5
+                gsub("%", "", usage)
+                flag = (usage + 0 >= threshold + 0) ? "  [WARNING]" : ""
+                printf "%-32s %7s %7s %5s %s%s\n", ${'$'}1, ${'$'}2, ${'$'}3, ${'$'}5, ${'$'}6, flag
+            }'
             """.trimIndent(),
         ),
         BuiltInCommand(
             "builtin-linux-service-check",
             "linux-system",
             "Service check script",
-            "Check systemd service states and report failures. Usage: [service ...] (defaults: nginx ssh docker).",
+            "Check common systemd service states (nginx, ssh, docker) and report failures.",
             """
             #!/usr/bin/env bash
-            # Check whether listed systemd services are active.
+            # Check whether common systemd services are active.
             set -uo pipefail
 
-            default_services=(nginx ssh docker)
-            if [ "${'$'}#" -gt 0 ]; then
-                services=("${'$'}@")
-            else
-                services=("${'$'}{default_services[@]}")
-            fi
+            services=(nginx ssh docker)
             failed=()
 
             echo "===== Service check $(date '+%F %T') ====="
             if ! command -v systemctl >/dev/null 2>&1; then
                 echo "systemctl is required (systemd only)."
-                exit 2
+                exit 0
             fi
 
             for svc in "${'$'}{services[@]}"; do
-                [ -z "${'$'}svc" ] && continue
-                if systemctl is-active --quiet "${'$'}svc"; then
-                    printf "  [OK]    %-20s %s\n" "${'$'}svc" "$(systemctl is-active "${'$'}svc")"
+                state=$(systemctl is-active "${'$'}svc" 2>&1 || true)
+                if [ "${'$'}state" = "active" ]; then
+                    printf "  [OK]    %-20s %s\n" "${'$'}svc" "${'$'}state"
                 else
-                    printf "  [FAIL]  %-20s %s\n" "${'$'}svc" "$(systemctl is-active "${'$'}svc" 2>&1)"
+                    printf "  [FAIL]  %-20s %s\n" "${'$'}svc" "${'$'}state"
                     failed+=("${'$'}svc")
                 fi
             done
@@ -339,9 +315,9 @@ object CommandCatalog {
             if [ "${'$'}{#failed[@]}" -gt 0 ]; then
                 echo ""
                 echo "[WARNING] Failed services: ${'$'}{failed[*]}"
-                exit 1
+            else
+                echo "All checked services are running."
             fi
-            echo "All services are running."
             """.trimIndent(),
         ),
         BuiltInCommand(
@@ -379,96 +355,6 @@ object CommandCatalog {
             fi
             """.trimIndent(),
         ),
-        BuiltInCommand(
-            "builtin-linux-system-cleanup",
-            "linux-system",
-            "System cleanup script",
-            "Clean package caches, old temporary files, journal logs, and user trash with confirmation. Usage: [-y].",
-            """
-            #!/usr/bin/env bash
-            # Clean package caches, temporary files, old logs, and user trash.
-            set -euo pipefail
-
-            yes=false
-            [ "${'$'}{1:-}" = "-y" ] && yes=true
-            run() {
-                echo ">>> ${'$'}*"
-                if ${'$'}yes; then
-                    "${'$'}@"
-                else
-                    read -r -p "Run this? [y/N] " ans
-                    [[ "${'$'}ans" =~ ^[Yy]${'$'} ]] && "${'$'}@" || echo "Skipped"
-                fi
-            }
-
-            echo "===== System cleanup $(date '+%F %T') ====="
-            if command -v apt-get >/dev/null 2>&1; then
-                run sudo apt-get clean
-                run sudo apt-get autoremove -y
-            elif command -v dnf >/dev/null 2>&1; then
-                run sudo dnf clean all
-            elif command -v yum >/dev/null 2>&1; then
-                run sudo yum clean all
-            elif command -v apk >/dev/null 2>&1; then
-                run sudo apk cache clean
-            fi
-
-            if [ -d /tmp ]; then
-                run find /tmp -type f -atime +7 -delete
-            fi
-            if command -v journalctl >/dev/null 2>&1; then
-                run sudo journalctl --vacuum-time=14d
-            fi
-            if [ -d /var/log ]; then
-                run sudo find /var/log -name "*.gz" -mtime +30 -delete
-            fi
-            if [ -d "${'$'}HOME/.local/share/Trash/files" ]; then
-                run rm -rf "${'$'}HOME/.local/share/Trash/files/"*
-            fi
-
-            echo ""
-            echo "Cleanup complete. Current root filesystem usage:"
-            df -h / | tail -n 1
-            """.trimIndent(),
-        ),
-        BuiltInCommand(
-            "builtin-linux-process-watch",
-            "linux-system",
-            "Process watch script",
-            "Restart a process automatically after exit with a retry limit. Usage: -- command [args ...].",
-            """
-            #!/usr/bin/env bash
-            # Supervise a command and restart it after unexpected exits.
-            set -uo pipefail
-
-            [ "${'$'}{1:-}" = "--" ] && shift
-            if [ "${'$'}#" -eq 0 ]; then
-                echo "Usage: process-watch -- command [args ...]"
-                echo "Example: process-watch -- sleep 30"
-                exit 1
-            fi
-
-            max_restarts=100
-            interval=3
-            restarts=0
-            trap 'echo "Stopping supervisor"; exit 0' INT TERM
-
-            echo "===== Process watch: ${'$'}* ====="
-            while [ "${'$'}restarts" -lt "${'$'}max_restarts" ]; do
-                echo "[$(date '+%F %T')] Starting: ${'$'}*"
-                "${'$'}@" &
-                pid=${'$'}!
-                wait "${'$'}pid"
-                code=${'$'}?
-                restarts=$((restarts + 1))
-                echo "[$(date '+%F %T')] Exited with code ${'$'}code (attempt ${'$'}restarts); retrying in ${'$'}{interval}s"
-                sleep "${'$'}interval"
-            done
-            echo "[WARNING] Maximum restart count ${'$'}{max_restarts} reached."
-            exit 1
-            """.trimIndent(),
-        ),
-
         // ---------------------------------------------------------------------------------------
         // Linux Network
         // ---------------------------------------------------------------------------------------
@@ -515,88 +401,40 @@ object CommandCatalog {
             "dig +short example.com",
         ),
         BuiltInCommand(
-            "builtin-linux-http-health-check",
-            "linux-network",
-            "HTTP health check script",
-            "Check status code, elapsed time, and optional response keyword. Usage: URL [status] [timeout] [keyword].",
-            """
-            #!/usr/bin/env bash
-            set -uo pipefail
-
-            url="${'$'}{1:-https://example.com}"
-            expect="${'$'}{2:-200}"
-            timeout="${'$'}{3:-10}"
-            keyword="${'$'}{4:-}"
-
-            body=$(mktemp /tmp/rice_http_health.XXXXXX)
-            start=$(date +%s)
-            code=$(curl -sS -o "${'$'}body" -w "%{http_code}" --max-time "${'$'}timeout" "${'$'}url" 2>/dev/null || echo "000")
-            elapsed=$(( $(date +%s) - start ))
-
-            healthy=true
-            [ "${'$'}code" != "${'$'}expect" ] && healthy=false
-            if [ -n "${'$'}keyword" ]; then
-                grep -q -- "${'$'}keyword" "${'$'}body" 2>/dev/null || healthy=false
-            fi
-            rm -f "${'$'}body"
-
-            echo "URL:      ${'$'}url"
-            echo "Status:   ${'$'}code (expected ${'$'}expect)"
-            echo "Elapsed:  ${'$'}{elapsed}s"
-            if ${'$'}healthy; then
-                echo "Result:   [healthy]"
-                exit 0
-            fi
-            echo "Result:   [unhealthy]"
-            exit 1
-            """.trimIndent(),
-        ),
-        BuiltInCommand(
             "builtin-linux-port-check",
             "linux-network",
             "Port connectivity check script",
-            "Probe one or more TCP ports on a host. Usage: host [port ...].",
+            "Probe common local TCP ports (22, 80, 443) and show whether they are open.",
             """
             #!/usr/bin/env bash
             set -uo pipefail
 
-            host="${'$'}{1:-127.0.0.1}"
-            shift || true
-            if [ "${'$'}#" -eq 0 ]; then
-                set -- 22 80 443
-            fi
+            host=127.0.0.1
+            ports=(22 80 443)
 
-            echo "===== Port check ${'$'}host $(date '+%F %T') ====="
-            failed=0
-            for port in "${'$'}@"; do
+            echo "===== Local port check $(date '+%F %T') ====="
+            for port in "${'$'}{ports[@]}"; do
                 if timeout 3 bash -c "echo >/dev/tcp/${'$'}host/${'$'}port" 2>/dev/null; then
-                    echo "  [OPEN]             ${'$'}host:${'$'}port"
+                    echo "  [OPEN]             ${'$'}{host}:${'$'}{port}"
                 else
-                    echo "  [CLOSED/FILTERED]  ${'$'}host:${'$'}port"
-                    failed=$((failed + 1))
+                    echo "  [CLOSED/FILTERED]  ${'$'}{host}:${'$'}{port}"
                 fi
             done
-            exit $([ "${'$'}failed" -gt 0 ] && echo 1 || echo 0)
             """.trimIndent(),
         ),
         BuiltInCommand(
             "builtin-linux-batch-ping",
             "linux-network",
             "Batch ping script",
-            "Ping a list of hosts and print an up/down summary. Usage: [host ...].",
+            "Ping public DNS hosts (1.1.1.1, 8.8.8.8, 9.9.9.9) and print an up/down summary.",
             """
             #!/usr/bin/env bash
             set -uo pipefail
 
-            if [ "${'$'}#" -gt 0 ]; then
-                hosts=("${'$'}@")
-            else
-                hosts=(1.1.1.1 8.8.8.8)
-            fi
-
+            hosts=(1.1.1.1 8.8.8.8 9.9.9.9)
             up=0
             down=0
-            echo "===== Batch ping $(date '+%F %T') ====="
+            echo "===== Public DNS ping $(date '+%F %T') ====="
             for host in "${'$'}{hosts[@]}"; do
                 if ping -c 2 -W 2 "${'$'}host" >/dev/null 2>&1; then
                     echo "  [UP]   ${'$'}host"
@@ -607,7 +445,6 @@ object CommandCatalog {
                 fi
             done
             echo "Result: ${'$'}up up / ${'$'}down down"
-            [ "${'$'}down" -eq 0 ]
             """.trimIndent(),
         ),
         BuiltInCommand(
@@ -646,18 +483,14 @@ object CommandCatalog {
             "builtin-linux-lan-scan",
             "linux-network",
             "LAN scan script",
-            "Discover active hosts on the local IPv4 subnet using parallel pings. Usage: [subnet_prefix].",
+            "Discover active hosts on the detected local IPv4 subnet using parallel pings.",
             """
             #!/usr/bin/env bash
-            # Discover live hosts on a /24 subnet.
+            # Discover live hosts on the detected /24 subnet.
             set -uo pipefail
 
-            if [ "${'$'}#" -ge 1 ]; then
-                subnet="${'$'}1"
-            else
-                subnet=$(ip route 2>/dev/null | awk '/src/ && /scope/ {print ${'$'}1; exit}' | cut -d/ -f1 | sed 's/\.[0-9]*${'$'}//')
-            fi
-            [ -n "${'$'}subnet" ] || { echo "Unable to detect subnet; pass a prefix like 192.168.1"; exit 1; }
+            subnet=$(ip route 2>/dev/null | awk '/src/ && /scope/ {print ${'$'}1; exit}' | cut -d/ -f1 | sed 's/\.[0-9]*${'$'}//')
+            [ -n "${'$'}subnet" ] || { echo "Unable to detect local subnet."; exit 0; }
 
             echo "===== Scanning ${'$'}{subnet}.0/24 $(date '+%F %T') ====="
             results=$(mktemp)
@@ -670,129 +503,44 @@ object CommandCatalog {
             """.trimIndent(),
         ),
         BuiltInCommand(
-            "builtin-linux-port-scan",
-            "linux-network",
-            "Port scan script",
-            "Scan common TCP ports or a specified range on a host. Usage: host [start_port end_port].",
-            """
-            #!/usr/bin/env bash
-            # Scan a host for open TCP ports using bash /dev/tcp.
-            set -uo pipefail
-
-            host="${'$'}{1:-}"
-            [ -n "${'$'}host" ] || { echo "Usage: port-scan host [start_port end_port]"; exit 1; }
-            if [ "${'$'}#" -ge 3 ]; then
-                start="${'$'}2"
-                end="${'$'}3"
-                ports=($(seq "${'$'}start" "${'$'}end"))
-            else
-                ports=(21 22 23 25 53 80 110 143 443 445 993 995 3306 3389 5432 6379 8080 8443 9090 27017)
-            fi
-
-            echo "===== Port scan ${'$'}host $(date '+%F %T') ====="
-            open=0
-            for port in "${'$'}{ports[@]}"; do
-                if timeout 1 bash -c "echo >/dev/tcp/${'$'}host/${'$'}port" 2>/dev/null; then
-                    echo "  [OPEN] ${'$'}host:${'$'}port"
-                    open=$((open + 1))
-                fi
-            done
-            echo "Open ports found: ${'$'}open"
-            """.trimIndent(),
-        ),
-        BuiltInCommand(
             "builtin-linux-bandwidth-monitor",
             "linux-network",
             "Bandwidth monitor script",
-            "Monitor per-interface receive and transmit rates using /proc/net/dev. Usage: [interface] [interval].",
+            "Take a two-second throughput sample on the primary network interface.",
             """
             #!/usr/bin/env bash
-            # Monitor network throughput from /proc/net/dev.
+            # Sample network throughput for two seconds from /proc/net/dev.
             set -uo pipefail
 
-            iface="${'$'}{1:-}"
-            interval="${'$'}{2:-2}"
-            if [ -z "${'$'}iface" ]; then
-                iface=$(ls /sys/class/net 2>/dev/null | grep -v "^lo${'$'}" | head -n 1)
-            fi
-            [ -n "${'$'}iface" ] || { echo "No network interface found."; exit 1; }
-            [ -r /proc/net/dev ] || { echo "/proc/net/dev is not available."; exit 1; }
+            interval=2
+            iface=$(ls /sys/class/net 2>/dev/null | grep -v "^lo${'$'}" | head -n 1)
+            [ -n "${'$'}iface" ] || { echo "No network interface found."; exit 0; }
+            [ -r /proc/net/dev ] || { echo "/proc/net/dev is not available."; exit 0; }
 
             read_bytes() {
                 awk -v iface="${'$'}1" '${'$'}1 == iface":" {print ${'$'}2, ${'$'}10}' /proc/net/dev
             }
 
-            echo "===== Bandwidth monitor: ${'$'}iface (interval ${'$'}{interval}s, Ctrl+C to stop) ====="
+            echo "===== Bandwidth sample: ${'$'}iface (${'$'}{interval}s) ====="
             printf "%-20s %12s %12s\n" "Time" "Receive" "Transmit"
             read -r rx1 tx1 < <(read_bytes "${'$'}iface")
+            sleep "${'$'}interval"
+            read -r rx2 tx2 < <(read_bytes "${'$'}iface")
+            drx=$((rx2 - rx1))
+            dtx=$((tx2 - tx1))
 
-            while sleep "${'$'}interval"; do
-                read -r rx2 tx2 < <(read_bytes "${'$'}iface")
-                drx=$((rx2 - rx1))
-                dtx=$((tx2 - tx1))
-                rx1=${'$'}rx2
-                tx1=${'$'}tx2
-
-                fmt() {
-                    awk -v bytes="${'$'}1" -v secs="${'$'}interval" 'BEGIN {
-                        rate = bytes / secs
-                        if (rate > 1073741824) printf "%.2f GB/s", rate / 1073741824
-                        else if (rate > 1048576) printf "%.2f MB/s", rate / 1048576
-                        else if (rate > 1024) printf "%.2f KB/s", rate / 1024
-                        else printf "%.0f B/s", rate
-                    }'
-                }
-                printf "%-20s %12s %12s\n" "$(date '+%F %T')" "$(fmt "${'$'}drx")" "$(fmt "${'$'}dtx")"
-            done
+            fmt() {
+                awk -v bytes="${'$'}1" -v secs="${'$'}interval" 'BEGIN {
+                    rate = bytes / secs
+                    if (rate > 1073741824) printf "%.2f GB/s", rate / 1073741824
+                    else if (rate > 1048576) printf "%.2f MB/s", rate / 1048576
+                    else if (rate > 1024) printf "%.2f KB/s", rate / 1024
+                    else printf "%.0f B/s", rate
+                }'
+            }
+            printf "%-20s %12s %12s\n" "$(date '+%F %T')" "$(fmt "${'$'}drx")" "$(fmt "${'$'}dtx")"
             """.trimIndent(),
         ),
-        BuiltInCommand(
-            "builtin-linux-ssh-batch",
-            "linux-network",
-            "SSH batch command script",
-            "Run one command on multiple hosts over SSH. Usage: [-f hosts.txt] [-u user] [-i key] -- command.",
-            """
-            #!/usr/bin/env bash
-            # Run the same command on several SSH hosts.
-            set -uo pipefail
-
-            user_name="${'$'}{SSH_USER:-${'$'}USER}"
-            key=""
-            hosts=()
-            while [ "${'$'}#" -gt 0 ]; do
-                case "${'$'}1" in
-                    -f) mapfile -t hosts < "${'$'}2"; shift 2 ;;
-                    -u) user_name="${'$'}2"; shift 2 ;;
-                    -i) key="${'$'}2"; shift 2 ;;
-                    --) shift; break ;;
-                    *) hosts+=("${'$'}1"); shift ;;
-                esac
-            done
-
-            [ "${'$'}#" -gt 0 ] || { echo "Usage: ssh-batch [-f hosts.txt] [-u user] [-i key] -- command"; exit 1; }
-            [ "${'$'}{#hosts[@]}" -gt 0 ] || { echo "No hosts specified."; exit 1; }
-
-            cmd="${'$'}*"
-            ssh_opts=(-o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new)
-            [ -n "${'$'}key" ] && ssh_opts+=(-i "${'$'}key")
-
-            echo "===== SSH batch command $(date '+%F %T') ====="
-            echo "Command: ${'$'}cmd"
-            echo ""
-            for host in "${'$'}{hosts[@]}"; do
-                host=$(echo "${'$'}host" | xargs)
-                [ -z "${'$'}host" ] && continue
-                echo "----- ${'$'}host -----"
-                if ssh "${'$'}{ssh_opts[@]}" "${'$'}{user_name}@${'$'}host" "${'$'}cmd"; then
-                    echo "[${'$'}host] OK"
-                else
-                    echo "[${'$'}host] FAILED"
-                fi
-            done
-            echo "Batch complete."
-            """.trimIndent(),
-        ),
-
         // ---------------------------------------------------------------------------------------
         // Linux Files
         // ---------------------------------------------------------------------------------------
@@ -832,87 +580,20 @@ object CommandCatalog {
             "ls -lah",
         ),
         BuiltInCommand(
-            "builtin-linux-batch-rename",
-            "linux-files",
-            "Batch rename script",
-            "Rename files by prefix, replacement, or sequence. Supports dry-run and --apply.",
-            """
-            #!/usr/bin/env bash
-            set -euo pipefail
-
-            dir="."
-            mode=""
-            arg=""
-            apply=false
-
-            while [ $# -gt 0 ]; do
-                case "${'$'}1" in
-                    -d) dir="${'$'}2"; shift 2 ;;
-                    -p) mode="prefix"; arg="${'$'}2"; shift 2 ;;
-                    -r) mode="replace"; arg="${'$'}2"; shift 2 ;;
-                    -s) mode="seq"; arg="${'$'}2"; shift 2 ;;
-                    --apply) apply=true; shift ;;
-                    *) echo "Unknown argument: ${'$'}1"; exit 1 ;;
-                esac
-            done
-
-            [ -d "${'$'}dir" ] || { echo "Directory not found: ${'$'}dir"; exit 1; }
-            [ -n "${'$'}mode" ] || { echo "Choose -p, -r, or -s."; exit 1; }
-
-            rename_file() {
-                local src="${'$'}1" dst="${'$'}2"
-                [ "${'$'}src" = "${'$'}dst" ] && return 0
-                if ${'$'}apply; then
-                    if [ -e "${'$'}dst" ]; then
-                        echo "[SKIP] target exists: ${'$'}dst"
-                    else
-                        mv -- "${'$'}src" "${'$'}dst"
-                        echo "[RENAMED] ${'$'}src -> ${'$'}dst"
-                    fi
-                else
-                    echo "[DRY RUN] ${'$'}src -> ${'$'}dst"
-                fi
-            }
-
-            cd "${'$'}dir"
-            shopt -s nullglob
-            i=0
-            for file in *; do
-                [ -f "${'$'}file" ] || continue
-                case "${'$'}mode" in
-                    prefix) rename_file "${'$'}file" "${'$'}{arg}_${'$'}{file}" ;;
-                    replace)
-                        old="${'$'}{arg%%:*}"
-                        new="${'$'}{arg#*:}"
-                        rename_file "${'$'}file" "${'$'}{file//${'$'}old/${'$'}new}"
-                        ;;
-                    seq)
-                        ext="${'$'}{file##*.}"
-                        if [ "${'$'}ext" = "${'$'}file" ]; then ext=""; else ext=".${'$'}ext"; fi
-                        i=$((i + 1))
-                        rename_file "${'$'}file" "$(printf '%s_%03d%s' "${'$'}arg" "${'$'}i" "${'$'}ext")"
-                        ;;
-                esac
-            done
-            [ "${'$'}apply" = true ] || echo "Dry run only. Add --apply to rename files."
-            """.trimIndent(),
-        ),
-        BuiltInCommand(
             "builtin-linux-file-watch",
             "linux-files",
             "File change monitor script",
-            "Watch a directory tree for file changes with inotifywait. Usage: [directory].",
+            "Watch the current directory tree for file changes with inotifywait.",
             """
             #!/usr/bin/env bash
             set -euo pipefail
 
-            dir="${'$'}{1:-.}"
-            [ -d "${'$'}dir" ] || { echo "Directory not found: ${'$'}dir"; exit 1; }
+            dir=.
             if ! command -v inotifywait >/dev/null 2>&1; then
                 echo "inotifywait is required (install inotify-tools)."
-                exit 1
+                exit 0
             fi
-            echo "Watching ${'$'}dir (Ctrl+C to stop)"
+            echo "Watching current directory (Ctrl+C to stop)"
             inotifywait -m -r -e create,modify,delete,move "${'$'}dir"
             """.trimIndent(),
         ),
@@ -948,89 +629,6 @@ object CommandCatalog {
             "Print a one-shot snapshot of active processes.",
             "top -b -n 1 | head -n 20",
         ),
-        BuiltInCommand(
-            "builtin-linux-certificate-check",
-            "linux-ops",
-            "TLS certificate check script",
-            "Check expiry dates for one or more HTTPS hosts. Usage: [host[:port] ...] [threshold_days].",
-            """
-            #!/usr/bin/env bash
-            set -uo pipefail
-
-            threshold=30
-            targets=()
-            for arg in "${'$'}@"; do
-                if [[ "${'$'}arg" =~ ^[0-9]+${'$'} ]]; then
-                    threshold="${'$'}arg"
-                else
-                    targets+=("${'$'}arg")
-                fi
-            done
-            if [ "${'$'}{#targets[@]}" -eq 0 ]; then
-                targets=("example.com")
-            fi
-
-            echo "===== TLS certificate check $(date '+%F %T') (threshold: ${'$'}{threshold} days) ====="
-            failed=0
-            for target in "${'$'}{targets[@]}"; do
-                host="${'$'}{target%%:*}"
-                port="${'$'}{target##*:}"
-                [ "${'$'}port" = "${'$'}host" ] && port=443
-                expiry=$(echo | timeout 10 openssl s_client -servername "${'$'}host" -connect "${'$'}host:${'$'}port" 2>/dev/null \
-                    | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2)
-                if [ -z "${'$'}expiry" ]; then
-                    echo "  [FAIL] ${'$'}target - unable to read certificate"
-                    failed=$((failed + 1))
-                    continue
-                fi
-                exp_ts=$(date -d "${'$'}expiry" +%s 2>/dev/null || date -j -f "%b %d %T %Y %Z" "${'$'}expiry" +%s 2>/dev/null || echo 0)
-                now_ts=$(date +%s)
-                days=$(( (exp_ts - now_ts) / 86400 ))
-                if [ "${'$'}days" -lt 0 ]; then
-                    echo "  [EXPIRED] ${'$'}target - expired on ${'$'}expiry"
-                    failed=$((failed + 1))
-                elif [ "${'$'}days" -lt "${'$'}threshold" ]; then
-                    echo "  [WARNING] ${'$'}target - expires in ${'$'}days days (${'$'}expiry)"
-                    failed=$((failed + 1))
-                else
-                    echo "  [OK]      ${'$'}target - expires in ${'$'}days days"
-                fi
-            done
-            exit $([ "${'$'}failed" -gt 0 ] && echo 1 || echo 0)
-            """.trimIndent(),
-        ),
-        BuiltInCommand(
-            "builtin-linux-docker-cleanup",
-            "linux-ops",
-            "Docker cleanup script",
-            "Interactively prune stopped containers, dangling images, unused networks, and build cache. Usage: [-y].",
-            """
-            #!/usr/bin/env bash
-            set -euo pipefail
-
-            command -v docker >/dev/null 2>&1 || { echo "Docker is not installed."; exit 1; }
-            yes=false
-            [ "${'$'}{1:-}" = "-y" ] && yes=true
-            confirm() {
-                if ${'$'}yes; then return 0; fi
-                read -r -p "${'$'}1 [y/N] " ans
-                [[ "${'$'}ans" =~ ^[Yy]${'$'} ]]
-            }
-
-            echo "===== Docker disk usage before cleanup ====="
-            docker system df
-
-            if confirm "Remove stopped containers?"; then docker container prune -f; fi
-            if confirm "Remove dangling images?"; then docker image prune -f; fi
-            if confirm "Remove unused networks?"; then docker network prune -f; fi
-            if confirm "Remove build cache?"; then docker builder prune -f; fi
-
-            echo ""
-            echo "===== Docker disk usage after cleanup ====="
-            docker system df
-            """.trimIndent(),
-        ),
-
         // ---------------------------------------------------------------------------------------
         // Linux Users
         // ---------------------------------------------------------------------------------------
@@ -1111,13 +709,13 @@ object CommandCatalog {
             "builtin-linux-nginx-log-analysis",
             "linux-logs",
             "Nginx log analysis script",
-            "Summarize top paths, client addresses, and HTTP status codes. Usage: [log_file].",
+            "Summarize top paths, client addresses, and status codes from the default Nginx access log.",
             """
             #!/usr/bin/env bash
             set -euo pipefail
 
-            log="${'$'}{1:-/var/log/nginx/access.log}"
-            [ -r "${'$'}log" ] || { echo "Log file is not readable: ${'$'}log"; exit 1; }
+            log=/var/log/nginx/access.log
+            [ -r "${'$'}log" ] || { echo "Log file is not readable: ${'$'}log"; exit 0; }
 
             echo "===== Nginx log analysis: ${'$'}log ====="
             echo "-- Top 10 paths --"
@@ -1134,14 +732,14 @@ object CommandCatalog {
             "builtin-linux-error-log-alert",
             "linux-logs",
             "Error log alert script",
-            "Count recent matches for a keyword in a log file. Usage: [log_file] [keyword].",
+            "Count recent error matches in the default Nginx error log and show the latest entries.",
             """
             #!/usr/bin/env bash
             set -uo pipefail
 
-            log="${'$'}{1:-/var/log/nginx/error.log}"
-            keyword="${'$'}{2:-error}"
-            [ -r "${'$'}log" ] || { echo "Log file is not readable: ${'$'}log"; exit 1; }
+            log=/var/log/nginx/error.log
+            keyword=error
+            [ -r "${'$'}log" ] || { echo "Log file is not readable: ${'$'}log"; exit 0; }
 
             count=$(grep -ciE -- "${'$'}keyword" "${'$'}log" 2>/dev/null || true)
             echo "Log: ${'$'}log"
@@ -1220,18 +818,14 @@ object CommandCatalog {
             "builtin-windows-ping-check",
             "windows",
             "PowerShell batch ping script",
-            "Ping one or more hosts and print an up/down summary. Usage: host1 host2 ...",
+            "Ping public DNS hosts (1.1.1.1, 8.8.8.8, 9.9.9.9) and print an up/down summary.",
             """
-            # PowerShell batch ping
-            param(
-                [Parameter(ValueFromRemainingArguments = ${'$'}true)][string[]]${'$'}Hosts
-            )
-
-            if (-not ${'$'}Hosts) { ${'$'}Hosts = @("1.1.1.1", "8.8.8.8") }
+            # PowerShell public DNS ping
+            ${'$'}Hosts = @("1.1.1.1", "8.8.8.8", "9.9.9.9")
             ${'$'}up = 0
             ${'$'}down = 0
 
-            Write-Host "===== Batch ping $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ====="
+            Write-Host "===== Public DNS ping $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ====="
             foreach (${'$'}h in ${'$'}Hosts) {
                 if (Test-Connection -ComputerName ${'$'}h -Count 2 -Quiet -TimeoutSeconds 2 -ErrorAction SilentlyContinue) {
                     Write-Host ("  [UP]   {0}" -f ${'$'}h)
@@ -1242,7 +836,6 @@ object CommandCatalog {
                 }
             }
             Write-Host ("Result: {0} up / {1} down" -f ${'$'}up, ${'$'}down)
-            if (${'$'}down -gt 0) { exit 1 }
             """.trimIndent(),
         ),
         BuiltInCommand(
@@ -1328,13 +921,6 @@ object CommandCatalog {
             "lsof -nP -iTCP -sTCP:LISTEN",
         ),
         BuiltInCommand(
-            "builtin-macos-brew-upgrade",
-            "macos",
-            "Update Homebrew",
-            "Refresh package metadata and upgrade installed formulae.",
-            "brew update && brew upgrade",
-        ),
-        BuiltInCommand(
             "builtin-macos-network-services",
             "macos",
             "Network services list",
@@ -1364,42 +950,6 @@ object CommandCatalog {
             echo ""
             echo "========== Network interfaces =========="
             ifconfig -l 2>/dev/null || true
-            """.trimIndent(),
-        ),
-        BuiltInCommand(
-            "builtin-macos-cleanup",
-            "macos",
-            "macOS cleanup script",
-            "Prune Homebrew cache, old user caches/logs, and Trash with confirmation. Usage: [-y].",
-            """
-            #!/usr/bin/env bash
-            set -uo pipefail
-
-            yes=false
-            [ "${'$'}{1:-}" = "-y" ] && yes=true
-            run() {
-                echo ">>> $*"
-                if ${'$'}yes; then
-                    "$@"
-                else
-                    read -r -p "Run this? [y/N] " ans
-                    [[ "${'$'}ans" =~ ^[Yy]${'$'} ]] && "$@"
-                fi
-            }
-
-            echo "===== macOS cleanup $(date '+%F %T') ====="
-            if command -v brew >/dev/null 2>&1; then
-                run brew cleanup -s
-                run rm -rf "$(brew --cache)"
-            fi
-            run find "${'$'}HOME/Library/Caches" -type f -atime +30 -delete 2>/dev/null || true
-            run find "${'$'}HOME/Library/Logs" -type f -mtime +30 -delete 2>/dev/null || true
-            if [ -d "${'$'}HOME/.Trash" ]; then
-                run find "${'$'}HOME/.Trash" -mindepth 1 -delete 2>/dev/null || true
-            fi
-            echo ""
-            echo "Cleanup finished. Disk status:"
-            df -h /
             """.trimIndent(),
         ),
         BuiltInCommand(

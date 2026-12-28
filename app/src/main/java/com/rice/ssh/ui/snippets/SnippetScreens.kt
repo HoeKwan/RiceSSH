@@ -1,8 +1,5 @@
 package com.rice.ssh.ui.snippets
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -94,9 +91,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/** Source filter used by the command and script library screen. */
-private enum class CommandSourceFilter { ALL, BUILT_IN, CUSTOM }
-
 /**
  * State holder for the command and script library.
  *
@@ -138,6 +132,7 @@ class CommandLibraryViewModel(private val container: AppContainer) : ViewModel()
                 name = "$base $suffix".trim(),
                 content = entry.content,
                 categoryId = entry.categoryId,
+                description = entry.description.orEmpty(),
             ),
         )
     }
@@ -160,7 +155,6 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
     val chinese = remember(configuration) { configuration.locales[0].language.startsWith("zh") }
 
     var query by remember { mutableStateOf("") }
-    var sourceFilter by remember { mutableStateOf(CommandSourceFilter.ALL) }
     var categoryFilter by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<Snippet?>(null) }
     var detailTarget by remember { mutableStateOf<CommandEntry?>(null) }
@@ -174,6 +168,7 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
                 name = snippet.name,
                 content = snippet.content,
                 categoryId = snippet.categoryId,
+                description = snippet.description.ifBlank { null },
                 builtIn = false,
             )
         }
@@ -186,11 +181,6 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
     }
 
     val filtered = allEntries.filter { entry ->
-        val sourceOk = when (sourceFilter) {
-            CommandSourceFilter.ALL -> true
-            CommandSourceFilter.BUILT_IN -> entry.builtIn
-            CommandSourceFilter.CUSTOM -> !entry.builtIn
-        }
         val categoryOk = categoryFilter == null || entry.categoryId == categoryFilter
         val lowerQuery = query.trim().lowercase()
         val queryOk = lowerQuery.isEmpty() ||
@@ -198,15 +188,13 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
             entry.content.lowercase().contains(lowerQuery) ||
             entry.description.orEmpty().lowercase().contains(lowerQuery) ||
             categoryNames[entry.categoryId].orEmpty().lowercase().contains(lowerQuery)
-        sourceOk && categoryOk && queryOk
+        categoryOk && queryOk
     }
 
     val groups = displayCategories.mapNotNull { category ->
         val items = filtered.filter { it.categoryId == category.id }
         val showEmptyCategory = items.isEmpty() &&
-            (categoryFilter == category.id ||
-                (!category.builtIn && query.isBlank() && categoryFilter == null &&
-                    sourceFilter == CommandSourceFilter.ALL))
+            (categoryFilter == category.id || (!category.builtIn && query.isBlank() && categoryFilter == null))
         if (items.isEmpty() && !showEmptyCategory) null else category to items
     }
 
@@ -244,26 +232,6 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
                             singleLine = true,
                             shape = MaterialTheme.shapes.extraSmall,
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            FilterChip(
-                                selected = sourceFilter == CommandSourceFilter.ALL,
-                                onClick = { sourceFilter = CommandSourceFilter.ALL },
-                                label = { Text(stringResource(R.string.cmd_source_all)) },
-                            )
-                            FilterChip(
-                                selected = sourceFilter == CommandSourceFilter.BUILT_IN,
-                                onClick = { sourceFilter = CommandSourceFilter.BUILT_IN },
-                                label = { Text(stringResource(R.string.cmd_source_builtin)) },
-                            )
-                            FilterChip(
-                                selected = sourceFilter == CommandSourceFilter.CUSTOM,
-                                onClick = { sourceFilter = CommandSourceFilter.CUSTOM },
-                                label = { Text(stringResource(R.string.cmd_source_custom)) },
-                            )
-                        }
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -343,10 +311,6 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
                                     onDelete = {
                                         snippets.firstOrNull { it.id == entry.id }?.let { deleteTarget = it }
                                     },
-                                    onCopy = {
-                                        copyToClipboard(context, entry.content)
-                                        Toast.makeText(context, R.string.cmd_copied, Toast.LENGTH_SHORT).show()
-                                    },
                                     onCopyAsCustom = {
                                         vm.copyAsCustom(entry, context.getString(R.string.cmd_duplicate_suffix))
                                         Toast.makeText(context, R.string.cmd_saved_as_custom, Toast.LENGTH_SHORT).show()
@@ -378,12 +342,6 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
             onDismissRequest = { detailTarget = null },
             confirmButton = {
                 TextButton(onClick = { detailTarget = null }) { Text(stringResource(R.string.common_close)) }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    copyToClipboard(context, entry.content)
-                    Toast.makeText(context, R.string.cmd_copied, Toast.LENGTH_SHORT).show()
-                }) { Text(stringResource(R.string.common_copy)) }
             },
         ) {
             entry.description?.takeIf { it.isNotBlank() }?.let { description ->
@@ -420,7 +378,7 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
                     vm.copyAsCustom(entry, context.getString(R.string.cmd_duplicate_suffix))
                     Toast.makeText(context, R.string.cmd_saved_as_custom, Toast.LENGTH_SHORT).show()
                     detailTarget = null
-                }) { Text(stringResource(R.string.cmd_copy_as_custom)) }
+                }) { Text(stringResource(R.string.common_copy)) }
             }
         }
     }
@@ -462,7 +420,6 @@ private fun CommandCard(
     onOpen: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
-    onCopy: () -> Unit,
     onCopyAsCustom: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -474,27 +431,12 @@ private fun CommandCard(
             TonalIcon(Icons.Default.Terminal, size = 36)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        entry.displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        shape = MaterialTheme.shapes.extraSmall,
-                    ) {
-                        Text(
-                            stringResource(if (entry.builtIn) R.string.cmd_badge_builtin else R.string.cmd_badge_custom),
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                    }
-                }
+                Text(
+                    entry.displayName,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 entry.description?.takeIf { it.isNotBlank() }?.let { description ->
                     Text(
                         description,
@@ -519,15 +461,10 @@ private fun CommandCard(
                     Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.sn_menu))
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.common_copy)) },
-                        leadingIcon = { Icon(Icons.Default.Description, null) },
-                        onClick = { menu = false; onCopy() },
-                    )
                     if (entry.builtIn) {
                         DropdownMenuItem(
-                            text = { Text(stringResource(R.string.cmd_copy_as_custom)) },
-                            leadingIcon = { Icon(Icons.Default.Add, null) },
+                            text = { Text(stringResource(R.string.common_copy)) },
+                            leadingIcon = { Icon(Icons.Default.Description, null) },
                             onClick = { menu = false; onCopyAsCustom() },
                         )
                     } else {
@@ -546,12 +483,6 @@ private fun CommandCard(
             }
         }
     }
-}
-
-/** Copies [text] to the system clipboard. */
-private fun copyToClipboard(context: Context, text: String) {
-    val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    manager.setPrimaryClip(ClipData.newPlainText("command", text))
 }
 
 /** Maps category identifiers to representative Material icons. */
@@ -579,6 +510,7 @@ class CommandEditViewModel(private val container: AppContainer, private val snip
     var isNew by mutableStateOf(snippetId == null)
     var name by mutableStateOf("")
     var content by mutableStateOf("")
+    var description by mutableStateOf("")
     var categoryId by mutableStateOf(UNCATEGORIZED_COMMAND_CATEGORY_ID)
     var customCategories by mutableStateOf<List<CommandCategory>>(emptyList())
     var saved by mutableStateOf(false)
@@ -593,6 +525,7 @@ class CommandEditViewModel(private val container: AppContainer, private val snip
             isNew = false
             name = snippet.name
             content = snippet.content
+            description = snippet.description
             categoryId = snippet.categoryId
         }
     }
@@ -607,6 +540,7 @@ class CommandEditViewModel(private val container: AppContainer, private val snip
                     name = name.trim(),
                     content = content,
                     categoryId = categoryId,
+                    description = description.trim(),
                 ),
             )
             saved = true
@@ -662,6 +596,12 @@ fun CommandEditScreen(snippetId: String?, onBack: () -> Unit, onSaved: () -> Uni
         ) {
             FormSection(stringResource(R.string.sn_info)) {
                 TextInput(stringResource(R.string.common_name), vm.name, { vm.name = it }, hint = stringResource(R.string.sn_name_hint))
+                TextInput(
+                    label = stringResource(R.string.sn_description),
+                    value = vm.description,
+                    onValueChange = { vm.description = it },
+                    hint = stringResource(R.string.sn_description_hint),
+                )
                 Box {
                     SelectField(
                         label = stringResource(R.string.cmd_category),

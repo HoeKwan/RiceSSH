@@ -152,6 +152,7 @@ data class SnippetEntity(
     val name: String,
     val content: String,
     val categoryId: String = com.rice.ssh.data.UNCATEGORIZED_COMMAND_CATEGORY_ID,
+    val description: String = "",
     val modified: Long,
 )
 
