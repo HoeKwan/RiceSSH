@@ -251,6 +251,7 @@ class LanDiscoveryManager(context: Context) {
     private fun serviceKey(name: String): String = name.trim().trimEnd('.').lowercase()
 
     private companion object {
-        const val SERVICE_TYPE = "_ssh._tcp"
+        /** Fully-qualified DNS-SD service type; Android NsdManager requires the trailing dot. */
+        const val SERVICE_TYPE = "_ssh._tcp."
     }
 }
