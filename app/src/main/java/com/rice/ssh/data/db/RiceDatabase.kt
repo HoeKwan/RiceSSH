@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.rice.ssh.data.CommandCatalog
 
 @Database(
     entities = [
@@ -21,7 +22,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ConnectionCounterEntity::class,
         DeletedItemEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = false,
 )
 /**
@@ -31,7 +32,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * port forwards, host keys, usage counters, and sync tombstones. Schema changes are applied
  * through explicit migrations so user data is preserved across released versions.
  *
- * Schema version: 9.
+ * Schema version: 10.
  */
 abstract class RiceDatabase : RoomDatabase() {
     /** Returns data-access methods for saved connections. */
@@ -176,6 +177,46 @@ abstract class RiceDatabase : RoomDatabase() {
         }
 
         /**
+         * Merges the former Linux domain categories into the single `linux` category.
+         *
+         * Custom commands and per-connection category assignments are rewritten to the unified
+         * identifier, with duplicates removed from connection assignment lists.
+         */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "UPDATE snippets SET categoryId = 'linux' WHERE categoryId IN (" +
+                        "'linux-system', 'linux-network', 'linux-files', " +
+                        "'linux-ops', 'linux-users', 'linux-logs')",
+                )
+                db.execSQL("UPDATE snippets SET categoryId = '' WHERE categoryId = 'linux-backup'")
+
+                val updates = mutableListOf<Pair<String, String>>()
+                db.query("SELECT id, snippetCategories FROM connections").use { cursor ->
+                    val idIndex = cursor.getColumnIndexOrThrow("id")
+                    val categoriesIndex = cursor.getColumnIndexOrThrow("snippetCategories")
+                    while (cursor.moveToNext()) {
+                        val raw = cursor.getString(categoriesIndex).orEmpty()
+                        val normalized = raw.split(',')
+                            .map { CommandCatalog.normalizeCategoryId(it.trim()) }
+                            .filter { it.isNotBlank() }
+                            .distinct()
+                            .joinToString(",")
+                        if (normalized != raw) {
+                            updates += cursor.getString(idIndex) to normalized
+                        }
+                    }
+                }
+                updates.forEach { (id, categories) ->
+                    db.execSQL(
+                        "UPDATE connections SET snippetCategories = ? WHERE id = ?",
+                        arrayOf(categories, id),
+                    )
+                }
+            }
+        }
+
+        /**
          * Builds the Room database and registers all schema migrations.
          *
          * The database file is named `ricessh.db`.
@@ -187,6 +228,6 @@ abstract class RiceDatabase : RoomDatabase() {
             context.applicationContext,
             RiceDatabase::class.java,
             "ricessh.db",
-        ).addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9).build()
+        ).addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10).build()
     }
 }

@@ -1299,16 +1299,18 @@ private fun CommandMenuRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val subtitle = entry.description?.takeIf { it.isNotBlank() }
-                ?: entry.content.takeIf { !entry.isScript }?.takeIf { it.isNotBlank() }
-            if (subtitle != null) {
+            val description = entry.description?.takeIf { it.isNotBlank() }
+            val fallbackPreview = entry.content.takeIf { !entry.isScript && description == null }?.takeIf { it.isNotBlank() }
+            if (description != null) {
                 Text(
-                    subtitle,
-                    style = if (entry.description.isNullOrBlank() && !entry.isScript) {
-                        MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                    } else {
-                        MaterialTheme.typography.bodySmall
-                    },
+                    description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else if (fallbackPreview != null) {
+                Text(
+                    fallbackPreview,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

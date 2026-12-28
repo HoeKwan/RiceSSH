@@ -149,7 +149,7 @@
     <string name="sn_info">命令信息</string>
     <string name="sn_name_hint">例如：查看磁盘占用</string>
     <string name="sn_description">描述</string>
-    <string name="sn_description_hint">可选，简单说明这个命令或脚本的用途</string>
+    <string name="sn_description_hint">可选，最多 100 个字符，简短说明用途</string>
     <string name="sn_content">命令或脚本内容</string>
     <string name="sn_content_hint">输入要执行的命令或脚本</string>
     <string name="sn_delete_single_confirm">确定要删除这个命令或脚本吗？</string>

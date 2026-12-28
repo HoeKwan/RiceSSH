@@ -149,7 +149,7 @@
     <string name="sn_info">Command information</string>
     <string name="sn_name_hint">e.g. Disk usage</string>
     <string name="sn_description">Description</string>
-    <string name="sn_description_hint">Optional, briefly describe what this command or script does</string>
+    <string name="sn_description_hint">Optional, up to 100 characters, briefly describe what it does</string>
     <string name="sn_content">Command or script</string>
     <string name="sn_content_hint">Enter the command or script to run</string>
     <string name="sn_delete_single_confirm">Delete this command or script?</string>

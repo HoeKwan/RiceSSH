@@ -15,6 +15,7 @@ import com.rice.ssh.data.db.SshKeyEntity
 import com.rice.ssh.data.AppPrefs
 import com.rice.ssh.data.AppSettings
 import com.rice.ssh.data.COL_COMMAND_CATEGORIES
+import com.rice.ssh.data.CommandCatalog
 import com.rice.ssh.data.COL_CONNECTIONS
 import com.rice.ssh.data.COL_GROUPS
 import com.rice.ssh.data.COL_IDENTITIES
@@ -356,7 +357,12 @@ class SyncManager(
                     modified = item.modified,
                     created = if (p.created > 0L) p.created else item.modified,
                     sortOrder = p.sortOrder,
-                    snippetCategories = encodeCommandCategoryIds(p.snippetCategories.toSet()),
+                    snippetCategories = encodeCommandCategoryIds(
+                        p.snippetCategories
+                            .map { CommandCatalog.normalizeCategoryId(it) }
+                            .filter { it.isNotBlank() }
+                            .toSet(),
+                    ),
                 )
             } },
             encode = { entity ->
@@ -374,7 +380,10 @@ class SyncManager(
                         backspaceMode = e.backspaceMode,
                         created = e.created,
                         sortOrder = e.sortOrder,
-                        snippetCategories = decodeCommandCategoryIds(e.snippetCategories).sorted(),
+                        snippetCategories = decodeCommandCategoryIds(e.snippetCategories)
+                            .map { CommandCatalog.normalizeCategoryId(it) }
+                            .filter { it.isNotBlank() }
+                            .sorted(),
                     )
                 )
             },
@@ -441,14 +450,15 @@ class SyncManager(
             tombstones = tombstones,
             decode = { item ->
                 val p = json.decodeFromString<SnippetPayload>(crypto.decryptWithPassphrase(item.payload, pass))
+                val categoryId = CommandCatalog.normalizeCategoryId(p.categoryId)
                 SnippetEntity(
                     id = item.id,
                     name = p.name,
                     content = p.content,
-                    categoryId = if (p.categoryId.isBlank() || p.categoryId == "custom" || p.categoryId == "linux-backup") {
+                    categoryId = if (categoryId.isBlank() || categoryId == "custom") {
                         UNCATEGORIZED_COMMAND_CATEGORY_ID
                     } else {
-                        p.categoryId
+                        categoryId
                     },
                     description = p.description,
                     modified = item.modified,

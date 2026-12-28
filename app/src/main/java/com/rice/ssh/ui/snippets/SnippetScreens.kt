@@ -29,11 +29,8 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LaptopMac
-import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.DropdownMenu
@@ -74,6 +71,7 @@ import com.rice.ssh.data.AppSettings
 import com.rice.ssh.data.CommandCatalog
 import com.rice.ssh.data.CommandCategory
 import com.rice.ssh.data.CommandEntry
+import com.rice.ssh.data.MAX_COMMAND_DESCRIPTION_LENGTH
 import com.rice.ssh.data.Snippet
 import com.rice.ssh.data.UNCATEGORIZED_COMMAND_CATEGORY_ID
 import com.rice.ssh.ui.common.ConfirmDialog
@@ -132,7 +130,7 @@ class CommandLibraryViewModel(private val container: AppContainer) : ViewModel()
                 name = "$base $suffix".trim(),
                 content = entry.content,
                 categoryId = entry.categoryId,
-                description = entry.description.orEmpty(),
+                description = entry.description.orEmpty().take(MAX_COMMAND_DESCRIPTION_LENGTH),
             ),
         )
     }
@@ -487,15 +485,10 @@ private fun CommandCard(
 
 /** Maps category identifiers to representative Material icons. */
 private fun categoryIcon(categoryId: String): ImageVector = when (categoryId) {
-    "linux-system" -> Icons.Default.Memory
-    "linux-network" -> Icons.Default.Language
-    "linux-files" -> Icons.Default.Folder
-    "linux-ops" -> Icons.Default.Build
-    "linux-users" -> Icons.Default.Person
-    "linux-logs" -> Icons.Default.Description
+    "linux" -> Icons.Default.Terminal
     "windows" -> Icons.Default.DesktopWindows
     "macos" -> Icons.Default.LaptopMac
-    else -> Icons.Default.Terminal
+    else -> Icons.Default.Build
 }
 
 /**
@@ -525,7 +518,7 @@ class CommandEditViewModel(private val container: AppContainer, private val snip
             isNew = false
             name = snippet.name
             content = snippet.content
-            description = snippet.description
+            description = snippet.description.take(MAX_COMMAND_DESCRIPTION_LENGTH)
             categoryId = snippet.categoryId
         }
     }
@@ -540,7 +533,7 @@ class CommandEditViewModel(private val container: AppContainer, private val snip
                     name = name.trim(),
                     content = content,
                     categoryId = categoryId,
-                    description = description.trim(),
+                    description = description.trim().take(MAX_COMMAND_DESCRIPTION_LENGTH),
                 ),
             )
             saved = true
@@ -599,7 +592,7 @@ fun CommandEditScreen(snippetId: String?, onBack: () -> Unit, onSaved: () -> Uni
                 TextInput(
                     label = stringResource(R.string.sn_description),
                     value = vm.description,
-                    onValueChange = { vm.description = it },
+                    onValueChange = { vm.description = it.take(MAX_COMMAND_DESCRIPTION_LENGTH) },
                     hint = stringResource(R.string.sn_description_hint),
                 )
                 Box {

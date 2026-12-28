@@ -6,6 +6,9 @@ const val UNCATEGORIZED_COMMAND_CATEGORY_ID = ""
 /** Sync collection key for user-created command categories. */
 const val COL_COMMAND_CATEGORIES = "command_categories"
 
+/** Maximum number of characters allowed in a custom command or script description. */
+const val MAX_COMMAND_DESCRIPTION_LENGTH = 100
+
 /**
  * A logical group of commands and scripts shown in the command library and terminal menu.
  *
@@ -30,7 +33,8 @@ data class CommandCategory(
  *
  * Built-in content is immutable, ships with every installation, and is intentionally written in
  * English so command and script names, comments, and output remain recognizable across server
- * environments. Several scripts are adapted from the xuanz54/Shell operational collection.
+ * environments. Linux entries are limited to broadly available, read-only information commands
+ * and scripts that need no manual arguments.
  *
  * @property id Stable built-in identifier used when running or duplicating the entry.
  * @property categoryId Identifier of the owning category.
@@ -81,11 +85,11 @@ data class CommandEntry(
 /**
  * Built-in command and script catalog.
  *
- * Categories cover Linux administration domains, Windows, and macOS. Each category contains both
- * concise commands and multi-line scripts adapted from common operational shell collections.
- * Users can disable a category globally, assign specific categories to each connection, and
- * create additional categories of their own. Commands without a category live directly at the
- * top level of the terminal long-press menu and are not a separate selectable category.
+ * Categories cover Linux, Windows, and macOS. Each category contains concise, read-only
+ * commands and a few common multi-line diagnostic scripts. Users can disable a category
+ * globally, assign specific categories to each connection, and create additional categories of
+ * their own. Commands without a category live directly at the top level of the terminal
+ * long-press menu and are not a separate selectable category.
  */
 object CommandCatalog {
 
@@ -99,15 +103,31 @@ object CommandCatalog {
 
     /** Ordered list of built-in selectable categories. */
     val categories: List<CommandCategory> = listOf(
-        CommandCategory("linux-system", "Linux System", "Linux 系统"),
-        CommandCategory("linux-network", "Linux Network", "Linux 网络"),
-        CommandCategory("linux-files", "Linux Files", "Linux 文件"),
-        CommandCategory("linux-ops", "Linux Ops", "Linux 运维"),
-        CommandCategory("linux-users", "Linux Users", "Linux 用户"),
-        CommandCategory("linux-logs", "Linux Logs", "Linux 日志"),
+        CommandCategory("linux", "Linux", "Linux"),
         CommandCategory("windows", "Windows", "Windows"),
         CommandCategory("macos", "macOS", "macOS"),
     )
+
+    private val legacyLinuxCategoryIds = setOf(
+        "linux-system",
+        "linux-network",
+        "linux-files",
+        "linux-ops",
+        "linux-users",
+        "linux-logs",
+    )
+
+    /**
+     * Maps retired category identifiers to their current equivalent.
+     *
+     * The six former Linux domain categories collapse into the single `linux` category, while the
+     * retired `linux-backup` category becomes uncategorized.
+     */
+    fun normalizeCategoryId(id: String): String = when (id) {
+        "linux-backup" -> UNCATEGORIZED_COMMAND_CATEGORY_ID
+        in legacyLinuxCategoryIds -> "linux"
+        else -> id
+    }
 
     /** Returns built-in categories followed by user-created categories. */
     fun combinedCategories(customCategories: List<CommandCategory>): List<CommandCategory> {
@@ -140,58 +160,143 @@ object CommandCatalog {
     /** Ordered built-in commands and scripts. */
     val builtIns: List<BuiltInCommand> = listOf(
         // ---------------------------------------------------------------------------------------
-        // Linux System
+        // Linux
         // ---------------------------------------------------------------------------------------
         BuiltInCommand(
             "builtin-linux-system-info",
-            "linux-system",
+            "linux",
             "System information",
             "Show kernel, architecture, and distribution information.",
             "uname -a && cat /etc/os-release",
         ),
         BuiltInCommand(
             "builtin-linux-cpu-info",
-            "linux-system",
+            "linux",
             "CPU information",
             "Display processor model, core count, and cache details.",
             "lscpu",
         ),
         BuiltInCommand(
             "builtin-linux-memory-usage",
-            "linux-system",
+            "linux",
             "Memory usage",
             "Display total, used, and available memory.",
             "free -h",
         ),
         BuiltInCommand(
             "builtin-linux-disk-usage",
-            "linux-system",
+            "linux",
             "Disk usage",
             "Show filesystem capacity and mount points.",
             "df -h",
         ),
         BuiltInCommand(
             "builtin-linux-uptime",
-            "linux-system",
+            "linux",
             "System load",
             "Show uptime and one, five, and fifteen minute load averages.",
             "uptime",
         ),
         BuiltInCommand(
             "builtin-linux-top-memory",
-            "linux-system",
+            "linux",
             "Top memory processes",
             "List the ten processes using the most memory.",
-            "ps aux --sort=-%mem | head -n 11",
+            "ps -eo pid,user,%mem,%cpu,comm --sort=-%mem | head -n 11",
+        ),
+        BuiltInCommand(
+            "builtin-linux-process-overview",
+            "linux",
+            "Running processes",
+            "List the twenty processes using the most CPU.",
+            "ps -eo pid,user,%cpu,%mem,comm --sort=-%cpu | head -n 21",
+        ),
+        BuiltInCommand(
+            "builtin-linux-ip-addresses",
+            "linux",
+            "Show IP addresses",
+            "List network interfaces and their addresses.",
+            "ip -br addr 2>/dev/null || ifconfig",
+        ),
+        BuiltInCommand(
+            "builtin-linux-routing-table",
+            "linux",
+            "Routing table",
+            "Display the current kernel routing table.",
+            "ip route",
+        ),
+        BuiltInCommand(
+            "builtin-linux-listening-ports",
+            "linux",
+            "Listening ports",
+            "List TCP and UDP sockets listening for connections.",
+            "ss -tulpn",
+        ),
+        BuiltInCommand(
+            "builtin-linux-ping-test",
+            "linux",
+            "Ping test",
+            "Send four ICMP echo requests to a public resolver.",
+            "ping -c 4 1.1.1.1",
+        ),
+        BuiltInCommand(
+            "builtin-linux-public-ip",
+            "linux",
+            "Public IP address",
+            "Query the current outbound public IP address.",
+            "curl -fsS --max-time 5 https://ifconfig.me 2>/dev/null || wget -qO- --timeout=5 https://ifconfig.me 2>/dev/null; echo",
+        ),
+        BuiltInCommand(
+            "builtin-linux-dns-lookup",
+            "linux",
+            "DNS lookup",
+            "Resolve a hostname using system and DNS lookup tools.",
+            "getent hosts example.com || nslookup example.com",
+        ),
+        BuiltInCommand(
+            "builtin-linux-directory-sizes",
+            "linux",
+            "Directory sizes",
+            "Show sizes of entries in the current directory, sorted.",
+            "du -sh * .[!.]* 2>/dev/null | sort -h",
+        ),
+        BuiltInCommand(
+            "builtin-linux-find-large-files",
+            "linux",
+            "Find large files",
+            "Find files larger than 100 MB in the current tree.",
+            "find . -type f -size +100M -exec ls -lh {} + 2>/dev/null",
+        ),
+        BuiltInCommand(
+            "builtin-linux-directory-listing",
+            "linux",
+            "Detailed directory listing",
+            "List all entries with permissions, sizes, and timestamps.",
+            "ls -lah",
+        ),
+        BuiltInCommand(
+            "builtin-linux-logged-in-users",
+            "linux",
+            "Logged-in users",
+            "Show who is logged in and what they are running.",
+            "w",
+        ),
+        BuiltInCommand(
+            "builtin-linux-current-identity",
+            "linux",
+            "Current identity",
+            "Display the current user and group IDs.",
+            "id",
         ),
         BuiltInCommand(
             "builtin-linux-system-report",
-            "linux-system",
+            "linux",
             "System report script",
             "Collect hostname, OS, kernel, uptime, CPU, memory, disk, and network details.",
             """
             #!/usr/bin/env bash
-            set -euo pipefail
+            # Collect a one-shot Linux system report.
+            set -uo pipefail
 
             echo "========== System report =========="
             echo "Hostname: $(hostname)"
@@ -207,7 +312,7 @@ object CommandCatalog {
 
             echo ""
             echo "========== Memory =========="
-            free -h 2>/dev/null || vm_stat 2>/dev/null || true
+            free -h 2>/dev/null || true
 
             echo ""
             echo "========== Disk =========="
@@ -220,7 +325,7 @@ object CommandCatalog {
         ),
         BuiltInCommand(
             "builtin-linux-cpu-monitor",
-            "linux-system",
+            "linux",
             "CPU monitor script",
             "Print a one-shot snapshot of CPU usage and the top processes.",
             """
@@ -237,7 +342,7 @@ object CommandCatalog {
         ),
         BuiltInCommand(
             "builtin-linux-memory-monitor",
-            "linux-system",
+            "linux",
             "Memory monitor script",
             "Show memory usage, top consumers, and warn when usage reaches 80%.",
             """
@@ -247,7 +352,7 @@ object CommandCatalog {
 
             threshold=80
             echo "===== Memory monitor $(date '+%F %T') ====="
-            free -h 2>/dev/null || vm_stat 2>/dev/null || true
+            free -h 2>/dev/null || true
 
             used_pct=$(free -m 2>/dev/null | awk '/Mem:/{printf "%.0f", ${'$'}3/${'$'}2*100}')
             echo ""
@@ -264,7 +369,7 @@ object CommandCatalog {
         ),
         BuiltInCommand(
             "builtin-linux-disk-check",
-            "linux-system",
+            "linux",
             "Disk threshold check script",
             "Report filesystem usage and flag mounts at or above 80% utilization.",
             """
@@ -284,129 +389,13 @@ object CommandCatalog {
             """.trimIndent(),
         ),
         BuiltInCommand(
-            "builtin-linux-service-check",
-            "linux-system",
-            "Service check script",
-            "Check common systemd service states (nginx, ssh, docker) and report failures.",
-            """
-            #!/usr/bin/env bash
-            # Check whether common systemd services are active.
-            set -uo pipefail
-
-            services=(nginx ssh docker)
-            failed=()
-
-            echo "===== Service check $(date '+%F %T') ====="
-            if ! command -v systemctl >/dev/null 2>&1; then
-                echo "systemctl is required (systemd only)."
-                exit 0
-            fi
-
-            for svc in "${'$'}{services[@]}"; do
-                state=$(systemctl is-active "${'$'}svc" 2>&1 || true)
-                if [ "${'$'}state" = "active" ]; then
-                    printf "  [OK]    %-20s %s\n" "${'$'}svc" "${'$'}state"
-                else
-                    printf "  [FAIL]  %-20s %s\n" "${'$'}svc" "${'$'}state"
-                    failed+=("${'$'}svc")
-                fi
-            done
-
-            if [ "${'$'}{#failed[@]}" -gt 0 ]; then
-                echo ""
-                echo "[WARNING] Failed services: ${'$'}{failed[*]}"
-            else
-                echo "All checked services are running."
-            fi
-            """.trimIndent(),
-        ),
-        BuiltInCommand(
-            "builtin-linux-login-audit",
-            "linux-system",
-            "Login audit script",
-            "Summarize active sessions, recent logins, and failed SSH login sources.",
-            """
-            #!/usr/bin/env bash
-            # Audit active sessions, recent logins, and failed SSH attempts.
-            set -uo pipefail
-
-            echo "===== Login audit $(date '+%F %T') ====="
-            echo ""
-            echo "----- Active sessions -----"
-            who 2>/dev/null || w 2>/dev/null || true
-
-            echo ""
-            echo "----- Recent logins -----"
-            last -n 10 2>/dev/null | head -n 11 || true
-
-            echo ""
-            echo "----- Failed login sources -----"
-            log=/var/log/auth.log
-            [ -r "${'$'}log" ] || log=/var/log/secure
-            if [ -r "${'$'}log" ]; then
-                grep "Failed password" "${'$'}log" 2>/dev/null \
-                    | sed -n 's/.* from \([0-9.]*\).*/\1/p' \
-                    | sort | uniq -c | sort -rn | head -n 10 || true
-            else
-                journalctl -u ssh --since "7 days ago" 2>/dev/null \
-                    | grep -i "failed" \
-                    | sed -n 's/.* from \([0-9.]*\).*/\1/p' \
-                    | sort | uniq -c | sort -rn | head -n 10 || true
-            fi
-            """.trimIndent(),
-        ),
-        // ---------------------------------------------------------------------------------------
-        // Linux Network
-        // ---------------------------------------------------------------------------------------
-        BuiltInCommand(
-            "builtin-linux-ip-addresses",
-            "linux-network",
-            "Show IP addresses",
-            "List network interfaces and their addresses.",
-            "ip -br addr",
-        ),
-        BuiltInCommand(
-            "builtin-linux-routing-table",
-            "linux-network",
-            "Routing table",
-            "Display the current kernel routing table.",
-            "ip route",
-        ),
-        BuiltInCommand(
-            "builtin-linux-listening-ports",
-            "linux-network",
-            "Listening ports",
-            "List TCP and UDP sockets listening for connections.",
-            "ss -tulpn",
-        ),
-        BuiltInCommand(
-            "builtin-linux-ping-test",
-            "linux-network",
-            "Ping test",
-            "Send four ICMP echo requests to a public resolver.",
-            "ping -c 4 1.1.1.1",
-        ),
-        BuiltInCommand(
-            "builtin-linux-public-ip",
-            "linux-network",
-            "Public IP address",
-            "Query the current outbound public IP address.",
-            "curl -fsS https://ifconfig.me; echo",
-        ),
-        BuiltInCommand(
-            "builtin-linux-dns-lookup",
-            "linux-network",
-            "DNS lookup",
-            "Resolve a hostname with concise DNS output.",
-            "dig +short example.com",
-        ),
-        BuiltInCommand(
             "builtin-linux-port-check",
-            "linux-network",
+            "linux",
             "Port connectivity check script",
             "Probe common local TCP ports (22, 80, 443) and show whether they are open.",
             """
             #!/usr/bin/env bash
+            # Probe common local ports.
             set -uo pipefail
 
             host=127.0.0.1
@@ -424,11 +413,12 @@ object CommandCatalog {
         ),
         BuiltInCommand(
             "builtin-linux-batch-ping",
-            "linux-network",
+            "linux",
             "Batch ping script",
             "Ping public DNS hosts (1.1.1.1, 8.8.8.8, 9.9.9.9) and print an up/down summary.",
             """
             #!/usr/bin/env bash
+            # Ping public DNS hosts and summarize reachability.
             set -uo pipefail
 
             hosts=(1.1.1.1 8.8.8.8 9.9.9.9)
@@ -448,63 +438,8 @@ object CommandCatalog {
             """.trimIndent(),
         ),
         BuiltInCommand(
-            "builtin-linux-network-info-script",
-            "linux-network",
-            "Public IP info script",
-            "Query public IP location details, DNS resolvers, and local interface addresses.",
-            """
-            #!/usr/bin/env bash
-            # Show public IP details, DNS settings, and interface addresses.
-            set -uo pipefail
-
-            echo "===== Public IP info $(date '+%F %T') ====="
-            echo ""
-            echo "-- Public IP --"
-            ip=$(curl -sS --max-time 5 https://ifconfig.me 2>/dev/null || curl -sS --max-time 5 https://api.ipify.org 2>/dev/null || true)
-            echo "${'$'}{ip:-unavailable}"
-
-            if [ -n "${'$'}ip" ]; then
-                echo ""
-                echo "-- IP details --"
-                curl -sS --max-time 5 "https://ipinfo.io/${'$'}ip/json" 2>/dev/null \
-                    | grep -E '"(ip|hostname|city|region|country|org|loc)"' \
-                    | tr -d '",' | sed 's/:/  /' || true
-            fi
-
-            echo ""
-            echo "-- DNS --"
-            grep -E "^(nameserver|search)" /etc/resolv.conf 2>/dev/null || echo "Unavailable"
-            echo ""
-            echo "-- Interfaces --"
-            ip -br addr 2>/dev/null || ifconfig 2>/dev/null | grep -E "inet |^[a-z]" || true
-            """.trimIndent(),
-        ),
-        BuiltInCommand(
-            "builtin-linux-lan-scan",
-            "linux-network",
-            "LAN scan script",
-            "Discover active hosts on the detected local IPv4 subnet using parallel pings.",
-            """
-            #!/usr/bin/env bash
-            # Discover live hosts on the detected /24 subnet.
-            set -uo pipefail
-
-            subnet=$(ip route 2>/dev/null | awk '/src/ && /scope/ {print ${'$'}1; exit}' | cut -d/ -f1 | sed 's/\.[0-9]*${'$'}//')
-            [ -n "${'$'}subnet" ] || { echo "Unable to detect local subnet."; exit 0; }
-
-            echo "===== Scanning ${'$'}{subnet}.0/24 $(date '+%F %T') ====="
-            results=$(mktemp)
-            for i in $(seq 1 254); do
-                echo "${'$'}{subnet}.${'$'}i"
-            done | xargs -P 32 -I{} sh -c 'ping -c 1 -W 1 "${'$'}1" >/dev/null 2>&1 && echo "${'$'}1"' _ {} > "${'$'}results"
-            sort -t. -k1,1n -k2,2n -k3,3n -k4,4n "${'$'}results" || true
-            rm -f "${'$'}results"
-            echo "Scan complete."
-            """.trimIndent(),
-        ),
-        BuiltInCommand(
             "builtin-linux-bandwidth-monitor",
-            "linux-network",
+            "linux",
             "Bandwidth monitor script",
             "Take a two-second throughput sample on the primary network interface.",
             """
@@ -539,213 +474,6 @@ object CommandCatalog {
                 }'
             }
             printf "%-20s %12s %12s\n" "$(date '+%F %T')" "$(fmt "${'$'}drx")" "$(fmt "${'$'}dtx")"
-            """.trimIndent(),
-        ),
-        // ---------------------------------------------------------------------------------------
-        // Linux Files
-        // ---------------------------------------------------------------------------------------
-        BuiltInCommand(
-            "builtin-linux-directory-sizes",
-            "linux-files",
-            "Directory sizes",
-            "Show sizes of entries in the current directory, sorted.",
-            "du -sh * | sort -h",
-        ),
-        BuiltInCommand(
-            "builtin-linux-find-large-files",
-            "linux-files",
-            "Find large files",
-            "Find files larger than 100 MB in the current tree.",
-            "find . -type f -size +100M -exec ls -lh {} +",
-        ),
-        BuiltInCommand(
-            "builtin-linux-recent-files",
-            "linux-files",
-            "Recently modified files",
-            "List files modified within the last hour.",
-            "find . -type f -mmin -60 -print",
-        ),
-        BuiltInCommand(
-            "builtin-linux-duplicate-files",
-            "linux-files",
-            "Find duplicate files",
-            "Find files with identical content by MD5 checksum.",
-            "find . -type f -exec md5sum {} + | sort | uniq -w32 -D",
-        ),
-        BuiltInCommand(
-            "builtin-linux-directory-listing",
-            "linux-files",
-            "Detailed directory listing",
-            "List all entries with permissions, sizes, and timestamps.",
-            "ls -lah",
-        ),
-        BuiltInCommand(
-            "builtin-linux-file-watch",
-            "linux-files",
-            "File change monitor script",
-            "Watch the current directory tree for file changes with inotifywait.",
-            """
-            #!/usr/bin/env bash
-            set -euo pipefail
-
-            dir=.
-            if ! command -v inotifywait >/dev/null 2>&1; then
-                echo "inotifywait is required (install inotify-tools)."
-                exit 0
-            fi
-            echo "Watching current directory (Ctrl+C to stop)"
-            inotifywait -m -r -e create,modify,delete,move "${'$'}dir"
-            """.trimIndent(),
-        ),
-
-        // ---------------------------------------------------------------------------------------
-        // Linux Ops
-        // ---------------------------------------------------------------------------------------
-        BuiltInCommand(
-            "builtin-linux-docker-containers",
-            "linux-ops",
-            "Docker containers",
-            "List running containers with image and status columns.",
-            """docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'""",
-        ),
-        BuiltInCommand(
-            "builtin-linux-service-status",
-            "linux-ops",
-            "Service status",
-            "Inspect a systemd unit without opening a pager.",
-            "systemctl status nginx --no-pager",
-        ),
-        BuiltInCommand(
-            "builtin-linux-follow-journal",
-            "linux-ops",
-            "Follow system journal",
-            "Stream the latest system log messages.",
-            "journalctl -f -n 50",
-        ),
-        BuiltInCommand(
-            "builtin-linux-process-overview",
-            "linux-ops",
-            "Process overview",
-            "Print a one-shot snapshot of active processes.",
-            "top -b -n 1 | head -n 20",
-        ),
-        // ---------------------------------------------------------------------------------------
-        // Linux Users
-        // ---------------------------------------------------------------------------------------
-        BuiltInCommand(
-            "builtin-linux-logged-in-users",
-            "linux-users",
-            "Logged-in users",
-            "Show who is logged in and what they are running.",
-            "w",
-        ),
-        BuiltInCommand(
-            "builtin-linux-current-identity",
-            "linux-users",
-            "Current identity",
-            "Display the current user and group IDs.",
-            "id",
-        ),
-        BuiltInCommand(
-            "builtin-linux-sudo-permissions",
-            "linux-users",
-            "Sudo permissions",
-            "List commands allowed for the current user via sudo.",
-            "sudo -l",
-        ),
-        BuiltInCommand(
-            "builtin-linux-user-audit",
-            "linux-users",
-            "User audit script",
-            "Summarize login users, recent logins, and sudo group membership.",
-            """
-            #!/usr/bin/env bash
-            set -uo pipefail
-
-            echo "===== User audit $(date '+%F %T') ====="
-            echo "-- Normal login accounts --"
-            awk -F: '((${'$'}3 >= 1000 || ${'$'}1 == "root") && ${'$'}7 !~ /(nologin|false)/) {print ${'$'}1 " (UID=" ${'$'}3 ", shell=" ${'$'}7 ")"}' /etc/passwd
-            echo ""
-            echo "-- Recent logins --"
-            lastlog 2>/dev/null | head -n 20 || true
-            echo ""
-            echo "-- Sudo group --"
-            getent group sudo 2>/dev/null || getent group wheel 2>/dev/null || true
-            """.trimIndent(),
-        ),
-
-        // ---------------------------------------------------------------------------------------
-        // Linux Logs
-        // ---------------------------------------------------------------------------------------
-        BuiltInCommand(
-            "builtin-linux-system-errors",
-            "linux-logs",
-            "System error logs",
-            "Show the latest systemd error-level messages.",
-            "journalctl -p err -n 50 --no-pager",
-        ),
-        BuiltInCommand(
-            "builtin-linux-nginx-top-paths",
-            "linux-logs",
-            "Nginx top paths",
-            "Count the most requested paths in an Nginx access log.",
-            "awk '{print ${'$'}7}' /var/log/nginx/access.log | sort | uniq -c | sort -nr | head -n 20",
-        ),
-        BuiltInCommand(
-            "builtin-linux-nginx-status-codes",
-            "linux-logs",
-            "Nginx status codes",
-            "Count HTTP status codes in an Nginx access log.",
-            "awk '{print ${'$'}9}' /var/log/nginx/access.log | sort | uniq -c | sort -nr",
-        ),
-        BuiltInCommand(
-            "builtin-linux-watch-log",
-            "linux-logs",
-            "Follow log file",
-            "Stream new lines appended to a log file.",
-            "tail -f /var/log/syslog",
-        ),
-        BuiltInCommand(
-            "builtin-linux-nginx-log-analysis",
-            "linux-logs",
-            "Nginx log analysis script",
-            "Summarize top paths, client addresses, and status codes from the default Nginx access log.",
-            """
-            #!/usr/bin/env bash
-            set -euo pipefail
-
-            log=/var/log/nginx/access.log
-            [ -r "${'$'}log" ] || { echo "Log file is not readable: ${'$'}log"; exit 0; }
-
-            echo "===== Nginx log analysis: ${'$'}log ====="
-            echo "-- Top 10 paths --"
-            awk '{print ${'$'}7}' "${'$'}log" | sort | uniq -c | sort -nr | head -n 10
-            echo ""
-            echo "-- Top 10 client addresses --"
-            awk '{print ${'$'}1}' "${'$'}log" | sort | uniq -c | sort -nr | head -n 10
-            echo ""
-            echo "-- HTTP status code summary --"
-            awk '{print ${'$'}9}' "${'$'}log" | sort | uniq -c | sort -nr
-            """.trimIndent(),
-        ),
-        BuiltInCommand(
-            "builtin-linux-error-log-alert",
-            "linux-logs",
-            "Error log alert script",
-            "Count recent error matches in the default Nginx error log and show the latest entries.",
-            """
-            #!/usr/bin/env bash
-            set -uo pipefail
-
-            log=/var/log/nginx/error.log
-            keyword=error
-            [ -r "${'$'}log" ] || { echo "Log file is not readable: ${'$'}log"; exit 0; }
-
-            count=$(grep -ciE -- "${'$'}keyword" "${'$'}log" 2>/dev/null || true)
-            echo "Log: ${'$'}log"
-            echo "Matches for '${'$'}keyword': ${'$'}{count:-0}"
-            echo "-- Latest matches --"
-            grep -iE -- "${'$'}keyword" "${'$'}log" 2>/dev/null | tail -n 10 || true
             """.trimIndent(),
         ),
 
