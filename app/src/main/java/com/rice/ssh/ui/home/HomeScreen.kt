@@ -164,6 +164,7 @@ fun HomeScreen(
     val settings by vm.settings.collectAsState()
     val settingsLoaded by vm.settingsLoaded.collectAsState()
     val lanHosts by vm.lanHosts.collectAsState()
+    val lanWifiAvailable by vm.lanWifiAvailable.collectAsState()
     val lastConnected by vm.lastConnected.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
 
@@ -447,7 +448,7 @@ fun HomeScreen(
             }
 
 
-            if (settings.lanDiscoveryEnabled) {
+            if (settings.lanDiscoveryEnabled && lanWifiAvailable && (lanHosts.isEmpty() || discoveryHosts.isNotEmpty())) {
                 item(key = "lan-discovery") {
                     LanDiscoverySection(
                         hosts = discoveryHosts,

@@ -56,6 +56,8 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     val lanHosts: StateFlow<List<DiscoveredSshHost>> = lanDiscovery.hosts
     /** Whether local network discovery is actively scanning. */
     val lanScanning: StateFlow<Boolean> = lanDiscovery.scanning
+    /** Whether the device is connected to Wi-Fi, required for local discovery. */
+    val lanWifiAvailable: StateFlow<Boolean> = lanDiscovery.wifiAvailable
 
     private val _settingsLoaded = MutableStateFlow(false)
     /** True once persisted settings have emitted at least once. */

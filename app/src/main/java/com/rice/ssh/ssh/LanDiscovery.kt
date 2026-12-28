@@ -1,6 +1,10 @@
 package com.rice.ssh.ssh
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Handler
@@ -56,6 +60,8 @@ data class DiscoveredSshHost(
 class LanDiscoveryManager(context: Context) {
     private val appContext = context.applicationContext
     private val nsdManager = appContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
+    private val connectivityManager =
+        appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     private val handler = Handler(Looper.getMainLooper())
 
     private val _hosts = MutableStateFlow<List<DiscoveredSshHost>>(emptyList())
@@ -65,6 +71,10 @@ class LanDiscoveryManager(context: Context) {
     private val _scanning = MutableStateFlow(false)
     /** Whether service discovery is actively listening. */
     val scanning: StateFlow<Boolean> = _scanning
+
+    private val _wifiAvailable = MutableStateFlow(false)
+    /** Whether the device is currently connected to a Wi-Fi network. */
+    val wifiAvailable: StateFlow<Boolean> = _wifiAvailable
 
     private val mdnsScanner = MdnsSshScanner(appContext) { hosts ->
         handler.post {
@@ -80,32 +90,102 @@ class LanDiscoveryManager(context: Context) {
     private var resolveListener: NsdManager.ResolveListener? = null
     private var resolving = false
     private var generation = 0
+    @Volatile
     private var desired = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val resolveQueue = ArrayDeque<NsdServiceInfo>()
     private val found = LinkedHashMap<String, DiscoveredSshHost>()
 
-    /** Starts discovery if it is not already running. */
+    /** Starts discovery when the device is connected to Wi-Fi; waits for Wi-Fi otherwise. */
     fun start() {
         desired = true
-        handler.post { startInternal() }
+        handler.post {
+            registerWifiCallback()
+            syncWifiState()
+        }
     }
 
     /** Stops discovery and clears discovered hosts. */
     fun stop() {
         desired = false
-        handler.post { stopInternal() }
+        handler.post {
+            unregisterWifiCallback()
+            stopInternal()
+            _wifiAvailable.value = false
+        }
     }
 
     /** Restarts discovery to refresh stale advertisements. */
     fun restart() {
         desired = true
         handler.post {
+            registerWifiCallback()
             stopInternal()
-            handler.postDelayed({ if (desired) startInternal() }, 300L)
+            handler.postDelayed({ if (desired) syncWifiState() }, 300L)
+        }
+    }
+
+    private fun registerWifiCallback() {
+        if (networkCallback != null) return
+        val cm = connectivityManager ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                handler.post { if (desired) syncWifiState() }
+            }
+
+            override fun onLost(network: Network) {
+                handler.post { if (desired) syncWifiState() }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                handler.post { if (desired) syncWifiState() }
+            }
+        }
+        networkCallback = callback
+        try {
+            val request = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .build()
+            cm.registerNetworkCallback(request, callback)
+        } catch (_: Throwable) {
+            networkCallback = null
+        }
+    }
+
+    private fun unregisterWifiCallback() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        try {
+            connectivityManager?.unregisterNetworkCallback(callback)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun detectWifi(): Boolean {
+        val cm = connectivityManager ?: return false
+        @Suppress("DEPRECATION")
+        val networks = cm.allNetworks
+        return networks.any { network ->
+            cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }
+    }
+
+    private fun syncWifiState() {
+        val hasWifi = detectWifi()
+        _wifiAvailable.value = hasWifi
+        if (hasWifi) {
+            startInternal()
+        } else {
+            stopInternal()
         }
     }
 
     private fun startInternal() {
+        if (!detectWifi()) {
+            _wifiAvailable.value = false
+            stopInternal()
+            return
+        }
         if (discoveryListener != null) return
         mdnsScanner.start()
         val nm = nsdManager

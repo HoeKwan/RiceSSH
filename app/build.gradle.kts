@@ -17,8 +17,8 @@ android {
         applicationId = "com.rice.ssh"
         minSdk = 26
         targetSdk = 37
-        versionCode = 24
-        versionName = "1.0.4-pre.18"
+        versionCode = 25
+        versionName = "1.0.4-pre.19"
     }
 
     signingConfigs {
@@ -77,6 +77,7 @@ dependencies {
     // Compose BOM aligns all Compose artifact versions.
     val composeBom = platform("androidx.compose:compose-bom:2025.04.01")
     implementation(composeBom)
+    implementation("org.jmdns:jmdns:3.5.9")
 
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.activity:activity-compose:1.11.0")
