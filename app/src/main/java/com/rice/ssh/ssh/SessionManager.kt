@@ -12,6 +12,7 @@ import com.rice.ssh.AppContainer
 import com.rice.ssh.R
 import com.rice.ssh.data.Connection
 import com.rice.ssh.data.ConnectionType
+import com.rice.ssh.data.ScriptExecution
 import com.rice.ssh.data.HostKey as StoredHostKey
 import com.rice.ssh.data.AppSettings
 import com.rice.ssh.service.SessionService
@@ -154,8 +155,7 @@ class SessionManager(private val container: AppContainer) {
                     val snip = snippetText
                     if (!snip.isNullOrEmpty()) {
                         delay(500)
-                        val payload = if (snip.endsWith("\n")) snip else "$snip\n"
-                        transport.write(payload.toByteArray(Charsets.UTF_8))
+                        ScriptExecution.send(snip) { bytes -> transport.write(bytes) }
                     }
                 }
             }

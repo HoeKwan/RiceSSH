@@ -123,13 +123,13 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rice.ssh.AppContainer
-import java.util.Base64
 import com.rice.ssh.R
 import com.rice.ssh.RiceApp
 import com.rice.ssh.data.CommandCatalog
 import com.rice.ssh.data.CommandCategory
 import com.rice.ssh.data.CommandEntry
 import com.rice.ssh.data.Connection
+import com.rice.ssh.data.ScriptExecution
 import com.rice.ssh.data.ConnectionType
 import com.rice.ssh.data.ForwardMode
 import com.rice.ssh.data.UNCATEGORIZED_COMMAND_CATEGORY_ID
@@ -578,68 +578,10 @@ class TerminalViewModel(private val container: AppContainer, private val arg: St
      */
     fun runCommand(entry: CommandEntry) {
         val s = session ?: return
-        if (!entry.isScript) {
-            s.transport.write(terminalBytes(entry.content.replace("\r\n", "\n") + "\n"))
-            return
-        }
-        val normalized = entry.content.replace("\r\n", "\n").trimEnd('\n')
-        if (entry.isPowerShellScript) {
-            val encoded = Base64.getEncoder().encodeToString(normalized.toByteArray(Charsets.UTF_16LE))
-            s.transport.write(terminalBytes("powershell -NoLogo -NoProfile -EncodedCommand $encoded\n"))
-            return
-        }
-        val interpreter = scriptInterpreter(normalized)
-        val encoded = Base64.getEncoder().encodeToString(normalized.toByteArray(Charsets.UTF_8))
-        val evalFlag = when {
-            interpreter.startsWith("python") -> "-c"
-            interpreter in setOf("node", "nodejs", "perl", "ruby") -> "-e"
-            else -> "-c"
-        }
-        val decode = "s=\$(printf '%s' \"\$b\" | base64 -d 2>/dev/null) || " +
-            "s=\$(printf '%s' \"\$b\" | base64 -D 2>/dev/null)"
-        val runPart = "trap 'stty echo; trap - INT' INT; $decode; " +
-            "$interpreter $evalFlag \"\$s\"; stty echo; trap - INT"
-        val chunks = encoded.chunked(1500)
-        val scriptLines = buildList {
-            if (chunks.size == 1) {
-                add("b='${chunks[0]}'; $runPart")
-            } else {
-                add("b='${chunks[0]}'")
-                chunks.drop(1).forEach { chunk -> add("b=\"\$b$chunk\"") }
-                add(runPart)
-            }
-        }
         viewModelScope.launch {
-            s.transport.write(terminalBytes("stty -echo 2>/dev/null; printf '\\033[1A\\033[2K\\r'\n"))
-            delay(180)
-            s.transport.write(terminalBytes(scriptLines.joinToString("\n") + "\n"))
+            ScriptExecution.send(entry.content) { bytes -> s.transport.write(bytes) }
         }
     }
-
-    /** Converts LF text to CRLF bytes expected by interactive remote shells. */
-    private fun terminalBytes(text: String): ByteArray =
-        text.replace("\r\n", "\n").replace("\n", "\r").toByteArray(Charsets.UTF_8)
-    }
-
-/** Returns whether a script uses PowerShell based on its leading `#` header comment. */
-private val CommandEntry.isPowerShellScript: Boolean
-    get() = content.lineSequence().any { line ->
-        val trimmed = line.trimStart()
-        trimmed.startsWith("#") && trimmed.contains("PowerShell", ignoreCase = true)
-    }
-
-/** Extracts a safe interpreter name from a shebang, defaulting to bash. */
-private fun scriptInterpreter(content: String): String {
-    val first = content.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
-    if (!first.startsWith("#!")) return "bash"
-    val tokens = first.removePrefix("#!").trim().split(Regex("\\s+"))
-    val firstToken = tokens.firstOrNull().orEmpty()
-    val candidate = if (firstToken.substringAfterLast('/') == "env") {
-        tokens.drop(1).firstOrNull { !it.startsWith("-") }.orEmpty()
-    } else {
-        firstToken.substringAfterLast('/')
-    }
-    return candidate.takeIf { it.matches(Regex("[A-Za-z0-9._-]+")) } ?: "bash"
 }
 
 /**

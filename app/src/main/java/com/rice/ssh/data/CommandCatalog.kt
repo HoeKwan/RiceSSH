@@ -79,7 +79,7 @@ data class CommandEntry(
      * Scripts are executed in one batch and omit inline previews in lists.
      */
     val isScript: Boolean
-        get() = content.lineSequence().any { it.trimStart().startsWith("#") }
+        get() = ScriptExecution.isScript(content)
 }
 
 /**
