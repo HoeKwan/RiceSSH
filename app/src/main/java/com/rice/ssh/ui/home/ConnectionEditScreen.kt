@@ -379,12 +379,6 @@ fun ConnectionEditScreen(connectionId: String?, onBack: () -> Unit, onSaved: () 
                     }
                 }
                 FieldLabel(stringResource(R.string.conn_command_categories))
-                Text(
-                    stringResource(R.string.conn_command_categories_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 2.dp, bottom = 4.dp),
-                )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = vm.snippetCategories.isEmpty(),

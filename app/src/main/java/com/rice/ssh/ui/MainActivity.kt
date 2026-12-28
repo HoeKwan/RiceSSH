@@ -373,6 +373,7 @@ private fun RiceNavHost(
                 onBack = { nav.popBackStack() },
                 onEdit = { id -> go("snippet/edit/$id") },
                 onNew = { go("snippet/new") },
+                onCopy = { id -> go("snippet/copy/$id") },
             )
         }
         composable("snippet/new") {
@@ -380,6 +381,14 @@ private fun RiceNavHost(
         }
         composable("snippet/edit/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
             CommandEditScreen(snippetId = entry.arguments?.getString("id"), onBack = { nav.popBackStack() }, onSaved = { nav.popBackStack() })
+        }
+        composable("snippet/copy/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+            CommandEditScreen(
+                snippetId = null,
+                onBack = { nav.popBackStack() },
+                onSaved = { nav.popBackStack() },
+                templateId = entry.arguments?.getString("id"),
+            )
         }
         composable("settings") {
             SettingsScreen(

@@ -71,7 +71,7 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.TextSnippet
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -1032,7 +1032,7 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
             else -> commandMenuTitle
         }
         RiceDialog(
-            icon = if (snippetsOpen) Icons.Default.TextSnippet else Icons.Default.MoreVert,
+            icon = if (snippetsOpen) Icons.Default.Bolt else Icons.Default.MoreVert,
             title = dialogTitle,
             onDismissRequest = { menuOpen = false; snippetsOpen = false; selectedCategoryId = null },
             confirmButton = {
@@ -1064,7 +1064,7 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
                         }
                         menuOpen = false
                     }
-                    MenuAction(stringResource(R.string.sn_title), icon = Icons.Default.TextSnippet) {
+                    MenuAction(stringResource(R.string.sn_title), icon = Icons.Default.Bolt) {
                         snippetsOpen = true
                         selectedCategoryId = null
                     }

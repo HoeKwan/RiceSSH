@@ -54,7 +54,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.TextSnippet
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -252,7 +252,7 @@ fun HomeScreen(
                             )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.home_scripts)) },
-                                leadingIcon = { Icon(Icons.Default.TextSnippet, null) },
+                                leadingIcon = { Icon(Icons.Default.Bolt, null) },
                                 onClick = { overflowOpen = false; onOpenSnippets() },
                             )
                             HorizontalDivider()

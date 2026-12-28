@@ -22,12 +22,15 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.LaptopMac
 import androidx.compose.material.icons.filled.MoreVert
@@ -121,19 +124,6 @@ class CommandLibraryViewModel(private val container: AppContainer) : ViewModel()
     fun addCategory(name: String) = viewModelScope.launch {
         container.snippetRepo.addCategory(name)
     }
-
-    /** Duplicates a built-in entry into custom commands with the supplied display suffix. */
-    fun copyAsCustom(entry: CommandEntry, suffix: String) = viewModelScope.launch {
-        val base = entry.name.ifBlank { entry.content.take(32) }
-        container.snippetRepo.save(
-            Snippet(
-                name = "$base $suffix".trim(),
-                content = entry.content,
-                categoryId = entry.categoryId,
-                description = entry.description.orEmpty().take(MAX_COMMAND_DESCRIPTION_LENGTH),
-            ),
-        )
-    }
 }
 
 /**
@@ -143,7 +133,12 @@ class CommandLibraryViewModel(private val container: AppContainer) : ViewModel()
  * switches, editing/deleting custom entries, and viewing or duplicating built-in entries.
  */
 @Composable
-fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () -> Unit) {
+fun CommandListScreen(
+    onBack: () -> Unit,
+    onEdit: (String) -> Unit,
+    onNew: () -> Unit,
+    onCopy: (String) -> Unit,
+) {
     val vm = containerViewModel { CommandLibraryViewModel(it) }
     val snippets by vm.snippets.collectAsState()
     val customCategories by vm.categories.collectAsState()
@@ -157,6 +152,7 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
     var deleteTarget by remember { mutableStateOf<Snippet?>(null) }
     var detailTarget by remember { mutableStateOf<CommandEntry?>(null) }
     var showAddCategory by remember { mutableStateOf(false) }
+    var collapsedCategories by remember { mutableStateOf(setOf<String>()) }
 
     val builtIns = remember { CommandCatalog.builtInEntries() }
     val customEntries = remember(snippets) {
@@ -270,9 +266,19 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
                     groups.forEach { (category, items) ->
                         val isUncategorized = category.id.isBlank()
                         val enabled = isUncategorized || category.id !in disabled
+                        val collapsed = category.id in collapsedCategories
                         item(key = "command-category-${category.id}") {
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        collapsedCategories = if (collapsed) {
+                                            collapsedCategories - category.id
+                                        } else {
+                                            collapsedCategories + category.id
+                                        }
+                                    }
+                                    .padding(top = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 TonalIcon(categoryIcon(category.id), size = 36)
@@ -290,6 +296,11 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                                Icon(
+                                    if (collapsed) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                                 if (!isUncategorized) {
                                     Switch(
                                         checked = enabled,
@@ -298,7 +309,7 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
                                 }
                             }
                         }
-                        if (enabled) {
+                        if (enabled && !collapsed) {
                             items(items, key = { it.id }) { entry ->
                                 CommandCard(
                                     entry = entry,
@@ -309,10 +320,7 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
                                     onDelete = {
                                         snippets.firstOrNull { it.id == entry.id }?.let { deleteTarget = it }
                                     },
-                                    onCopyAsCustom = {
-                                        vm.copyAsCustom(entry, context.getString(R.string.cmd_duplicate_suffix))
-                                        Toast.makeText(context, R.string.cmd_saved_as_custom, Toast.LENGTH_SHORT).show()
-                                    },
+                                    onCopy = { onCopy(entry.id) },
                                 )
                             }
                         }
@@ -335,7 +343,7 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
 
     detailTarget?.let { entry ->
         RiceDialog(
-            icon = Icons.Default.Terminal,
+            icon = Icons.Default.Bolt,
             title = entry.name,
             onDismissRequest = { detailTarget = null },
             confirmButton = {
@@ -370,13 +378,6 @@ fun CommandListScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onNew: () ->
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     )
                 }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = {
-                    vm.copyAsCustom(entry, context.getString(R.string.cmd_duplicate_suffix))
-                    Toast.makeText(context, R.string.cmd_saved_as_custom, Toast.LENGTH_SHORT).show()
-                    detailTarget = null
-                }) { Text(stringResource(R.string.common_copy)) }
             }
         }
     }
@@ -418,7 +419,7 @@ private fun CommandCard(
     onOpen: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
-    onCopyAsCustom: () -> Unit,
+    onCopy: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     RiceCard {
@@ -426,7 +427,7 @@ private fun CommandCard(
             Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TonalIcon(Icons.Default.Terminal, size = 36)
+            TonalIcon(Icons.Default.Bolt, size = 36)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -463,7 +464,7 @@ private fun CommandCard(
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.common_copy)) },
                             leadingIcon = { Icon(Icons.Default.Description, null) },
-                            onClick = { menu = false; onCopyAsCustom() },
+                            onClick = { menu = false; onCopy() },
                         )
                     } else {
                         DropdownMenuItem(
@@ -498,7 +499,11 @@ private fun categoryIcon(categoryId: String): ImageVector = when (categoryId) {
  * its selected category. Built-in catalog entries are never edited directly; users duplicate
  * them into custom entries instead.
  */
-class CommandEditViewModel(private val container: AppContainer, private val snippetId: String?) : ViewModel() {
+class CommandEditViewModel(
+    private val container: AppContainer,
+    private val snippetId: String?,
+    private val templateId: String? = null,
+) : ViewModel() {
     var loaded by mutableStateOf(false)
     var isNew by mutableStateOf(snippetId == null)
     var name by mutableStateOf("")
@@ -508,18 +513,39 @@ class CommandEditViewModel(private val container: AppContainer, private val snip
     var customCategories by mutableStateOf<List<CommandCategory>>(emptyList())
     var saved by mutableStateOf(false)
 
-    /** Loads custom categories and the existing custom command once. */
+    /** Loads custom categories and the existing or copied template command once. */
     fun load() {
         if (loaded) return
         loaded = true
         viewModelScope.launch {
             customCategories = container.snippetRepo.allCustomCategories()
-            val snippet = container.snippetRepo.get(snippetId) ?: return@launch
-            isNew = false
-            name = snippet.name
-            content = snippet.content
-            description = snippet.description.take(MAX_COMMAND_DESCRIPTION_LENGTH)
-            categoryId = snippet.categoryId
+            if (snippetId != null) {
+                val snippet = container.snippetRepo.get(snippetId) ?: return@launch
+                isNew = false
+                name = snippet.name
+                content = snippet.content
+                description = snippet.description.take(MAX_COMMAND_DESCRIPTION_LENGTH)
+                categoryId = snippet.categoryId
+                return@launch
+            }
+            val template = templateId?.let { id ->
+                CommandCatalog.builtInEntries().firstOrNull { it.id == id }
+                    ?: container.snippetRepo.get(id)?.let { snippet ->
+                        CommandEntry(
+                            id = snippet.id,
+                            name = snippet.name,
+                            content = snippet.content,
+                            categoryId = snippet.categoryId,
+                            description = snippet.description.ifBlank { null },
+                            builtIn = false,
+                        )
+                    }
+            } ?: return@launch
+            isNew = true
+            name = template.name
+            content = template.content
+            description = template.description.orEmpty().take(MAX_COMMAND_DESCRIPTION_LENGTH)
+            categoryId = template.categoryId
         }
     }
 
@@ -552,8 +578,15 @@ class CommandEditViewModel(private val container: AppContainer, private val snip
 
 /** Form screen for creating or editing one custom command or script. */
 @Composable
-fun CommandEditScreen(snippetId: String?, onBack: () -> Unit, onSaved: () -> Unit) {
-    val vm = containerViewModel(key = "snippet-${snippetId ?: "new"}") { CommandEditViewModel(it, snippetId) }
+fun CommandEditScreen(
+    snippetId: String?,
+    onBack: () -> Unit,
+    onSaved: () -> Unit,
+    templateId: String? = null,
+) {
+    val vm = containerViewModel(key = "snippet-${snippetId ?: "new"}-${templateId.orEmpty()}") {
+        CommandEditViewModel(it, snippetId, templateId)
+    }
     LaunchedEffect(Unit) { vm.load() }
     LaunchedEffect(vm.saved) { if (vm.saved) onSaved() }
     var confirmDelete by remember { mutableStateOf(false) }
