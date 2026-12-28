@@ -17,8 +17,8 @@ android {
         applicationId = "com.rice.ssh"
         minSdk = 26
         targetSdk = 37
-        versionCode = 18
-        versionName = "1.0.4-pre.12"
+        versionCode = 19
+        versionName = "1.0.4-pre.13"
     }
 
     signingConfigs {
@@ -106,3 +106,4 @@ dependencies {
     
     implementation("org.bouncycastle:bcprov-jdk18on:1.81")
 }
+
