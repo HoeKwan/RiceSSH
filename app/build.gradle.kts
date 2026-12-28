@@ -17,8 +17,8 @@ android {
         applicationId = "com.rice.ssh"
         minSdk = 26
         targetSdk = 37
-        versionCode = 7
-        versionName = "1.0.4-pre.1"
+        versionCode = 8
+        versionName = "1.0.4-pre.2"
     }
 
     signingConfigs {

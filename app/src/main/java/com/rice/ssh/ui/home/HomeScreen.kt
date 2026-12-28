@@ -10,6 +10,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -505,15 +506,19 @@ fun HomeScreen(
                                             },
                                         )
                                         .graphicsLayer {
-                                            val scale = 1f + 0.012f * liftProgress
+                                            val scale = 1f + 0.01f * liftProgress
                                             scaleX = scale
                                             scaleY = scale
-                                            shadowElevation = 6.dp.toPx() * liftProgress
-                                            shape = dragShape
-                                            clip = true
                                         }
                                         .background(
                                             color = dragColor.copy(alpha = liftProgress),
+                                            shape = dragShape,
+                                        )
+                                        .border(
+                                            width = 1.dp,
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(
+                                                alpha = 0.55f * liftProgress,
+                                            ),
                                             shape = dragShape,
                                         ),
                                 )
@@ -782,15 +787,19 @@ private fun HostGroupCard(
                     Modifier
                         .fillMaxWidth()
                         .graphicsLayer {
-                            val scale = 1f + 0.012f * liftProgress
+                            val scale = 1f + 0.01f * liftProgress
                             scaleX = scale
                             scaleY = scale
-                            shadowElevation = 5.dp.toPx() * liftProgress
-                            shape = dragShape
-                            clip = true
                         }
                         .background(
                             color = dragColor.copy(alpha = liftProgress),
+                            shape = dragShape,
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(
+                                alpha = 0.55f * liftProgress,
+                            ),
                             shape = dragShape,
                         ),
                 ) {
