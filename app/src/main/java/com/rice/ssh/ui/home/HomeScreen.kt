@@ -8,7 +8,6 @@ import com.rice.ssh.ui.common.connectionTypeLabel
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -151,6 +150,7 @@ fun HomeScreen(
     onOpenSnippets: () -> Unit,
     onNewConnection: () -> Unit,
     onEditConnection: (String) -> Unit,
+    onSaveDiscoveredHost: (DiscoveredSshHost) -> Unit,
     onOpenPortForwards: (String) -> Unit,
     onOpenTerminal: (connectionId: String) -> Unit,
     onQuickConnect: (ParsedConnectionUri) -> Unit,
@@ -454,10 +454,7 @@ fun HomeScreen(
                     LanDiscoverySection(
                         hosts = discoveryHosts,
                         onConnect = { connectDiscovered = it },
-                        onSave = {
-                            vm.saveDiscoveredHost(it)
-                            Toast.makeText(context, R.string.home_lan_saved, Toast.LENGTH_SHORT).show()
-                        },
+                        onSave = { host -> onSaveDiscoveredHost(host) },
                     )
                 }
             }

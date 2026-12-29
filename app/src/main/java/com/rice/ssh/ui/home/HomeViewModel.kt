@@ -79,27 +79,6 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     /** Restarts local network discovery to refresh advertisements. */
     fun restartLanDiscovery() = lanDiscovery.restart()
 
-    /** Saves a discovered SSH host as a new connection if no matching saved host exists. */
-    fun saveDiscoveredHost(host: DiscoveredSshHost) {
-        viewModelScope.launch {
-            val existing = container.connectionRepo.all().firstOrNull {
-                it.type == ConnectionType.SSH &&
-                    it.address.equals(host.address, ignoreCase = true) &&
-                    it.port == host.port
-            }
-            if (existing == null) {
-                container.connectionRepo.save(
-                    Connection(
-                        nickname = host.displayName,
-                        address = host.address,
-                        port = host.port,
-                        type = ConnectionType.SSH,
-                    )
-                )
-            }
-        }
-    }
-
     /**
      * Saves a quick-connect target and invokes [onSaved] with the saved connection ID.
      *

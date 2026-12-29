@@ -82,7 +82,13 @@ import kotlinx.coroutines.launch
  * clobbering custom values; saving validates protocol-specific fields and persists group
  * membership.
  */
-class ConnectionEditViewModel(private val container: AppContainer, private val connectionId: String?) : ViewModel() {
+class ConnectionEditViewModel(
+    private val container: AppContainer,
+    private val connectionId: String?,
+    private val presetAddress: String? = null,
+    private val presetPort: Int? = null,
+    private val presetNickname: String? = null,
+) : ViewModel() {
     /** True once initial loading has started. */
     var loaded by mutableStateOf(false)
     /** True while creating a new connection. */
@@ -161,6 +167,12 @@ class ConnectionEditViewModel(private val container: AppContainer, private val c
                     selectedGroups = container.connectionRepo.groupIdsFor(conn.id).toSet()
                     snippetCategories = conn.snippetCategories
                 }
+            } else {
+                isNew = true
+                type = ConnectionType.SSH
+                presetAddress?.takeIf { it.isNotBlank() }?.let { address = it }
+                presetPort?.takeIf { it in 1..65535 }?.let { port = it.toString() }
+                presetNickname?.takeIf { it.isNotBlank() }?.let { nickname = it }
             }
         }
     }
@@ -242,8 +254,19 @@ class ConnectionEditViewModel(private val container: AppContainer, private val c
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun ConnectionEditScreen(connectionId: String?, onBack: () -> Unit, onSaved: () -> Unit) {
-    val vm = containerViewModel(key = "conn-${connectionId ?: "new"}") { ConnectionEditViewModel(it, connectionId) }
+fun ConnectionEditScreen(
+    connectionId: String?,
+    onBack: () -> Unit,
+    onSaved: () -> Unit,
+    presetAddress: String? = null,
+    presetPort: Int? = null,
+    presetNickname: String? = null,
+) {
+    val vmKey = connectionId?.let { "conn-$it" }
+        ?: "conn-new:${presetAddress.orEmpty()}:${presetPort ?: 0}:${presetNickname.orEmpty()}"
+    val vm = containerViewModel(key = vmKey) {
+        ConnectionEditViewModel(it, connectionId, presetAddress, presetPort, presetNickname)
+    }
     LaunchedEffect(Unit) { vm.load() }
     LaunchedEffect(vm.saved) { if (vm.saved) onSaved() }
     ToastEffect(vm.error) { vm.error = null }

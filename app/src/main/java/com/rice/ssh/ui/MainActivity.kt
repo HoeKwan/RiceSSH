@@ -318,6 +318,11 @@ private fun RiceNavHost(
                 onOpenSnippets = { go("snippets") },
                 onNewConnection = { go("connection/new") },
                 onEditConnection = { id -> go("connection/edit/$id") },
+                onSaveDiscoveredHost = { host ->
+                    val encodedAddress = Uri.encode(host.address)
+                    val encodedName = Uri.encode(host.displayName)
+                    go("connection/new/discovered?address=$encodedAddress&port=${host.port}&name=$encodedName")
+                },
                 onOpenPortForwards = { id -> go("connection/forwards/$id") },
                 onOpenTerminal = { id -> go("terminal/${Uri.encode("connection:$id")}") },
                 onQuickConnect = { parsed -> go("terminal/${Uri.encode("quick:" + parsedToUriString(parsed))}") },
@@ -348,6 +353,23 @@ private fun RiceNavHost(
         }
         composable("connection/new") {
             ConnectionEditScreen(connectionId = null, onBack = { nav.popBackStack() }, onSaved = { nav.popBackStack() })
+        }
+        composable(
+            "connection/new/discovered?address={address}&port={port}&name={name}",
+            arguments = listOf(
+                navArgument("address") { type = NavType.StringType; defaultValue = "" },
+                navArgument("port") { type = NavType.StringType; defaultValue = "" },
+                navArgument("name") { type = NavType.StringType; defaultValue = "" },
+            ),
+        ) { entry ->
+            ConnectionEditScreen(
+                connectionId = null,
+                onBack = { nav.popBackStack() },
+                onSaved = { nav.popBackStack() },
+                presetAddress = entry.arguments?.getString("address")?.takeIf { it.isNotBlank() },
+                presetPort = entry.arguments?.getString("port")?.toIntOrNull(),
+                presetNickname = entry.arguments?.getString("name")?.takeIf { it.isNotBlank() },
+            )
         }
         composable("connection/edit/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
             val id = entry.arguments?.getString("id")
