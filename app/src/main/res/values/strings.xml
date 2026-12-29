@@ -49,6 +49,7 @@
     <string name="home_quick_connect">Quick connect</string>
     <string name="home_quick_example">e.g. root@192.168.1.1 or root@192.168.1.1:2222</string>
     <string name="home_quick_save">Save for next time</string>
+    <string name="home_lan_title">Local Network</string>
     <string name="home_lan_searching">Searching for hosts on your local network...</string>
     <string name="home_lan_active">LAN Active</string>
     <string name="home_lan_saved">Host saved</string>

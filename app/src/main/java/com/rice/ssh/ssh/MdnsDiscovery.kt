@@ -210,7 +210,7 @@ internal class MdnsSshScanner(
                     val target = reader.readName().trimEnd('.').lowercase()
                     if (target.isNotEmpty()) {
                         queryNames.add(target)
-                        if (target.contains("._ssh._tcp.local") && lowerName == SERVICE_NAME) {
+                        if (target.endsWith("._ssh._tcp.local") && lowerName == SERVICE_NAME) {
                             if (instances[target] == null) {
                                 instances[target] = SrvRecord(target, 0, "")
                                 changed = true
@@ -219,7 +219,9 @@ internal class MdnsSshScanner(
                     }
                 }
                 TYPE_SRV -> {
-                    if (rdataStart + 6 <= length) {
+                    // Ignore SRV records for unrelated services (AirPlay, TVs, etc.) that share
+                    // the mDNS multicast group and may appear in received response packets.
+                    if (lowerName.endsWith("._ssh._tcp.local") && rdataStart + 6 <= length) {
                         reader.readU16() // priority
                         reader.readU16() // weight
                         val port = reader.readU16()
@@ -271,6 +273,7 @@ internal class MdnsSshScanner(
     ): List<DiscoveredSshHost> {
         val result = LinkedHashMap<String, DiscoveredSshHost>()
         for ((instanceName, record) in instances) {
+            if (!instanceName.endsWith("._ssh._tcp.local")) continue
             val serviceIndex = instanceName.indexOf("._ssh._tcp", ignoreCase = true)
             val instanceLabel = if (serviceIndex >= 0) instanceName.substring(0, serviceIndex) else instanceName
             val label = instanceLabel

@@ -61,6 +61,7 @@ import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -448,7 +449,7 @@ fun HomeScreen(
             }
 
 
-            if (settings.lanDiscoveryEnabled && lanWifiAvailable && (lanHosts.isEmpty() || discoveryHosts.isNotEmpty())) {
+            if (settings.lanDiscoveryEnabled && lanWifiAvailable && discoveryHosts.isNotEmpty()) {
                 item(key = "lan-discovery") {
                     LanDiscoverySection(
                         hosts = discoveryHosts,
@@ -1188,21 +1189,26 @@ private fun LanDiscoverySection(
     onConnect: (DiscoveredSshHost) -> Unit,
     onSave: (DiscoveredSshHost) -> Unit,
 ) {
-    RiceCard {
-        if (hosts.isEmpty()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    stringResource(R.string.home_lan_searching),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
+    if (hosts.isEmpty()) return
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 8.dp),
+        ) {
+            Icon(
+                Icons.Default.Wifi,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                stringResource(R.string.home_lan_title),
+                modifier = Modifier.padding(start = 8.dp),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        RiceCard {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
