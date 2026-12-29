@@ -321,7 +321,7 @@ private fun RiceNavHost(
                 onSaveDiscoveredHost = { host ->
                     val encodedAddress = Uri.encode(host.address)
                     val encodedName = Uri.encode(host.displayName)
-                    go("connection/new/discovered?address=$encodedAddress&port=${host.port}&name=$encodedName")
+                    go("connection/new?address=$encodedAddress&port=${host.port}&name=$encodedName")
                 },
                 onOpenPortForwards = { id -> go("connection/forwards/$id") },
                 onOpenTerminal = { id -> go("terminal/${Uri.encode("connection:$id")}") },
@@ -351,11 +351,8 @@ private fun RiceNavHost(
                 onEdit = { forwardId -> go("forward/edit/$forwardId") },
             )
         }
-        composable("connection/new") {
-            ConnectionEditScreen(connectionId = null, onBack = { nav.popBackStack() }, onSaved = { nav.popBackStack() })
-        }
         composable(
-            "connection/new/discovered?address={address}&port={port}&name={name}",
+            "connection/new?address={address}&port={port}&name={name}",
             arguments = listOf(
                 navArgument("address") { type = NavType.StringType; defaultValue = "" },
                 navArgument("port") { type = NavType.StringType; defaultValue = "" },

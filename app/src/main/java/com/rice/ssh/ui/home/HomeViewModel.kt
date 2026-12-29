@@ -13,6 +13,7 @@ import com.rice.ssh.ssh.LanDiscoveryManager
 import com.rice.ssh.ssh.SessionState
 import com.rice.ssh.ssh.TermSession
 import com.rice.ssh.ssh.ParsedConnectionUri
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -54,10 +55,6 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     private val lanDiscovery = LanDiscoveryManager(container.context)
     /** SSH hosts discovered on the current local network. */
     val lanHosts: StateFlow<List<DiscoveredSshHost>> = lanDiscovery.hosts
-    /** Whether local network discovery is actively scanning. */
-    val lanScanning: StateFlow<Boolean> = lanDiscovery.scanning
-    /** Whether the device is connected to Wi-Fi, required for local discovery. */
-    val lanWifiAvailable: StateFlow<Boolean> = lanDiscovery.wifiAvailable
 
     private val _settingsLoaded = MutableStateFlow(false)
     /** True once persisted settings have emitted at least once. */
@@ -96,37 +93,38 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                         conn.port == parsed.port &&
                         (username == null || container.identityRepo.get(conn.identityId)?.username == username)
                 }
-                val saved = if (existing != null) {
-                    existing
-                } else {
-                    val identity = username?.let { name ->
-                        container.identityRepo.all().firstOrNull { it.username == name && it.nickname == name }
-                            ?: container.identityRepo.save(Identity(nickname = name, username = name))
-                    }
-                    val hostPart = if (parsed.host.contains(':')) "[${parsed.host}]" else parsed.host
-                    val label = when {
-                        username != null && parsed.port == 22 -> "$username@$hostPart"
-                        username != null -> "$username@$hostPart:${parsed.port}"
-                        parsed.port == 22 -> hostPart
-                        else -> "$hostPart:${parsed.port}"
-                    }
-                    container.connectionRepo.save(
-                        Connection(
-                            nickname = label,
-                            address = parsed.host,
-                            port = parsed.port,
-                            type = parsed.type,
-                            identityId = identity?.id,
-                        )
-                    )
-                }
+                val saved = existing ?: createQuickConnection(parsed, username)
                 onSaved(saved.id)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Throwable) {
                 onSaved(null)
             }
         }
     }
 
+    /** Creates the identity and saved connection needed by a quick-connect target. */
+    private suspend fun createQuickConnection(parsed: ParsedConnectionUri, username: String?): Connection {
+        val identity = username?.let { name ->
+            container.identityRepo.all().firstOrNull { it.username == name && it.nickname == name }
+                ?: container.identityRepo.save(Identity(nickname = name, username = name))
+        }
+        val hostPart = if (parsed.host.contains(':')) "[${parsed.host}]" else parsed.host
+        val label = buildString {
+            if (username != null) append(username).append('@')
+            append(hostPart)
+            if (parsed.port != ConnectionType.SSH.defaultPort) append(':').append(parsed.port)
+        }
+        return container.connectionRepo.save(
+            Connection(
+                nickname = label,
+                address = parsed.host,
+                port = parsed.port,
+                type = parsed.type,
+                identityId = identity?.id,
+            )
+        )
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     /** Running sessions plus failed/unexpectedly disconnected sessions, excluding manual disconnects. */
@@ -158,28 +156,29 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         val at = text.lastIndexOf('@')
         if (at <= 0) return null
         val username = text.substring(0, at).trim()
-        val rest = text.substring(at + 1).trim()
-        if (username.isEmpty() || rest.isEmpty()) return null
+        val endpoint = text.substring(at + 1).trim()
+        if (username.isEmpty() || endpoint.isEmpty()) return null
+
         val host: String
         val port: Int
-        if (rest.startsWith("[")) {
-            val end = rest.indexOf(']')
-            if (end <= 1) return null
-            host = rest.substring(1, end).trim()
-            val tail = rest.substring(end + 1)
-            port = if (tail.isEmpty()) {
-                ConnectionType.SSH.defaultPort
-            } else {
-                val digits = tail.removePrefix(":").takeIf { tail.startsWith(":") } ?: return null
-                digits.toIntOrNull() ?: return null
+        if (endpoint.startsWith("[")) {
+            val close = endpoint.indexOf(']')
+            if (close <= 1) return null
+            host = endpoint.substring(1, close).trim()
+            val suffix = endpoint.substring(close + 1)
+            port = when {
+                suffix.isEmpty() -> ConnectionType.SSH.defaultPort
+                suffix.startsWith(":") -> suffix.substring(1).toIntOrNull() ?: return null
+                else -> return null
             }
         } else {
-            val colon = rest.lastIndexOf(':')
-            if (colon > 0 && rest.indexOf(':') == colon) {
-                host = rest.substring(0, colon).trim()
-                port = rest.substring(colon + 1).toIntOrNull() ?: return null
+            val firstColon = endpoint.indexOf(':')
+            val lastColon = endpoint.lastIndexOf(':')
+            if (firstColon > 0 && firstColon == lastColon) {
+                host = endpoint.substring(0, firstColon).trim()
+                port = endpoint.substring(lastColon + 1).toIntOrNull() ?: return null
             } else {
-                host = rest
+                host = endpoint
                 port = ConnectionType.SSH.defaultPort
             }
         }

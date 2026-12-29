@@ -5,9 +5,6 @@ import com.rice.ssh.R
 import com.rice.ssh.ui.common.connectionSubtitle
 import com.rice.ssh.ui.common.connectionTypeLabel
 
-import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -101,7 +98,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -165,7 +161,6 @@ fun HomeScreen(
     val settings by vm.settings.collectAsState()
     val settingsLoaded by vm.settingsLoaded.collectAsState()
     val lanHosts by vm.lanHosts.collectAsState()
-    val lanWifiAvailable by vm.lanWifiAvailable.collectAsState()
     val lastConnected by vm.lastConnected.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
 
@@ -187,29 +182,21 @@ fun HomeScreen(
     val listState = rememberLazyListState()
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(settingsLoaded, settings.lanDiscoveryEnabled) {
-        if (!settingsLoaded) return@LaunchedEffect
-        if (settings.lanDiscoveryEnabled && hasLocalNetworkPermission(context)) {
-            vm.startLanDiscovery()
-        } else {
-            vm.stopLanDiscovery()
-        }
-    }
     DisposableEffect(lifecycleOwner, settingsLoaded, settings.lanDiscoveryEnabled) {
+        if (!settingsLoaded) return@DisposableEffect onDispose {}
+        if (!settings.lanDiscoveryEnabled) {
+            vm.stopLanDiscovery()
+            return@DisposableEffect onDispose {}
+        }
+        vm.startLanDiscovery()
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && settingsLoaded) {
-                if (!settings.lanDiscoveryEnabled) {
-                    vm.stopLanDiscovery()
-                } else if (hasLocalNetworkPermission(context)) {
-                    vm.restartLanDiscovery()
-                }
-            }
+            if (event == Lifecycle.Event.ON_RESUME) vm.restartLanDiscovery()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-    DisposableEffect(Unit) {
-        onDispose { vm.stopLanDiscovery() }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            vm.stopLanDiscovery()
+        }
     }
 
     fun submitQuick() {
@@ -268,6 +255,7 @@ fun HomeScreen(
         }
     }
     val currentDisplayedGroupIds by rememberUpdatedState(displayedGroups.map { it.id })
+    val currentSortedGroupIds by rememberUpdatedState(sortedGroups.map { it.id })
     // The group header and its host card share one stable LazyColumn item so reordering
     // translates the complete block without desynchronising the header from its hosts.
     val groupReorderState = rememberReorderableLazyListState(
@@ -449,7 +437,7 @@ fun HomeScreen(
             }
 
 
-            if (settings.lanDiscoveryEnabled && lanWifiAvailable && discoveryHosts.isNotEmpty()) {
+            if (settings.lanDiscoveryEnabled && discoveryHosts.isNotEmpty()) {
                 item(key = "lan-discovery") {
                     LanDiscoverySection(
                         hosts = discoveryHosts,
@@ -553,16 +541,7 @@ fun HomeScreen(
                     val collapsed = group.id in collapsedGroups
                     val itemKey = "$GROUP_ITEM_KEY_PREFIX${group.id}"
                     item(key = itemKey) {
-                        val latestDisplayedIds by rememberUpdatedState(displayedGroups.map { it.id })
-                        val latestSortedIds by rememberUpdatedState(sortedGroups.map { it.id })
                         ReorderableItem(state = groupReorderState, key = itemKey) { isDragging ->
-                            val liftProgress by animateFloatAsState(
-                                targetValue = if (isDragging) 1f else 0f,
-                                animationSpec = tween(durationMillis = if (isDragging) 120 else 180),
-                                label = "groupDragLift",
-                            )
-                            val dragShape = remember { RoundedCornerShape(14.dp) }
-                            val dragColor = MaterialTheme.colorScheme.surfaceContainerHigh
                             Column(Modifier.fillMaxWidth()) {
                                 GroupHeader(
                                     name = group.name,
@@ -577,35 +556,20 @@ fun HomeScreen(
                                         .fillMaxWidth()
                                         .longPressDraggableHandle(
                                             onDragStarted = {
-                                                groupDragOrder = latestDisplayedIds
+                                                groupDragOrder = currentDisplayedGroupIds
                                                 draggingGroupId = group.id
                                             },
                                             onDragStopped = {
                                                 draggingGroupId = null
                                                 val order = groupDragOrder
-                                                if (order != null && order != latestSortedIds) {
+                                                if (order != null && order != currentSortedGroupIds) {
                                                     vm.reorderGroups(order)
                                                 } else {
                                                     groupDragOrder = null
                                                 }
                                             },
                                         )
-                                        .graphicsLayer {
-                                            val scale = 1f + 0.01f * liftProgress
-                                            scaleX = scale
-                                            scaleY = scale
-                                        }
-                                        .background(
-                                            color = dragColor.copy(alpha = liftProgress),
-                                            shape = dragShape,
-                                        )
-                                        .border(
-                                            width = 1.dp,
-                                            color = MaterialTheme.colorScheme.outlineVariant.copy(
-                                                alpha = 0.55f * liftProgress,
-                                            ),
-                                            shape = dragShape,
-                                        ),
+                                        .dragLift(isDragging, "groupDragLift"),
                                 )
                                 if (!collapsed && items.isNotEmpty()) {
                                     Spacer(Modifier.height(12.dp))
@@ -868,6 +832,27 @@ private fun GroupHeader(
     }
 }
 
+/** Shared drag visual for group headers and connection rows. */
+@Composable
+private fun Modifier.dragLift(isDragging: Boolean, label: String): Modifier {
+    val liftProgress by animateFloatAsState(
+        targetValue = if (isDragging) 1f else 0f,
+        animationSpec = tween(durationMillis = if (isDragging) 120 else 180),
+        label = label,
+    )
+    val shape = remember { RoundedCornerShape(14.dp) }
+    val color = MaterialTheme.colorScheme.surfaceContainerHigh
+    val outline = MaterialTheme.colorScheme.outlineVariant
+    return this
+        .graphicsLayer {
+            val scale = 1f + 0.01f * liftProgress
+            scaleX = scale
+            scaleY = scale
+        }
+        .background(color = color.copy(alpha = liftProgress), shape = shape)
+        .border(width = 1.dp, color = outline.copy(alpha = 0.55f * liftProgress), shape = shape)
+}
+
 @Composable
 /** Card container grouping the host rows and actions for a single group or ungrouped section. */
 private fun HostGroupCard(
@@ -894,8 +879,6 @@ private fun HostGroupCard(
         }
     }
     RiceCard {
-        val dragShape = remember { RoundedCornerShape(14.dp) }
-        val dragColor = MaterialTheme.colorScheme.surfaceContainerHigh
         ReorderableColumn(
             list = displayed,
             onSettle = { fromIndex, toIndex ->
@@ -919,24 +902,7 @@ private fun HostGroupCard(
             )
             Box(Modifier.fillMaxWidth()) {
                 Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer {
-                            val scale = 1f + 0.01f * liftProgress
-                            scaleX = scale
-                            scaleY = scale
-                        }
-                        .background(
-                            color = dragColor.copy(alpha = liftProgress),
-                            shape = dragShape,
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(
-                                alpha = 0.55f * liftProgress,
-                            ),
-                            shape = dragShape,
-                        ),
+                    Modifier.fillMaxWidth().dragLift(isDragging, "connectionDragLift"),
                 ) {
                     ConnectionRow(
                         conn = conn,
@@ -1172,12 +1138,6 @@ private fun SessionRow(
         }
     }
 }
-
-/** Returns true when the app may use local-network sockets/multicast on this Android version. */
-private fun hasLocalNetworkPermission(context: Context): Boolean =
-    Build.VERSION.SDK_INT < 37 ||
-        ContextCompat.checkSelfPermission(context, "android.permission.ACCESS_LOCAL_NETWORK") ==
-        PackageManager.PERMISSION_GRANTED
 
 @Composable
 /** Card listing SSH servers discovered on the local network via mDNS. */

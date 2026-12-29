@@ -1,12 +1,15 @@
 package com.rice.ssh.ssh
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.core.content.ContextCompat
 import com.rice.ssh.data.Connection
 import com.rice.ssh.data.ConnectionType
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,9 +19,10 @@ import java.net.InetAddress
 import java.net.NetworkInterface
 
 /**
- * SSH host discovered through mDNS/DNS-SD on the local network.
+ * SSH host discovered on the local network.
  *
- * @property serviceName Advertised Bonjour service instance name, such as `myserver`.
+ * @property serviceName Advertised Bonjour service instance name, or the IP address for hosts
+ *   found by subnet probing.
  * @property address Resolved IPv4 or IPv6 host address.
  * @property port SSH port advertised by the service, defaulting to 22.
  * @property hostnames Additional hostnames associated with the resolved address.
@@ -35,19 +39,30 @@ data class DiscoveredSshHost(
     /** Formatted `address:port` endpoint, bracketing IPv6 literals. */
     val endpoint: String get() = if (address.contains(':')) "[$address]:$port" else "$address:$port"
 
+    /** Stable identity used to merge and deduplicate discovered endpoints. */
+    internal val endpointKey: String get() = "${address.lowercase()}|$port"
+
     /** Returns true when [connection] points at this discovered SSH endpoint or host name. */
     fun matches(connection: Connection): Boolean {
         if (connection.type != ConnectionType.SSH) return false
-        val candidate = connection.address.trim()
-            .removePrefix("[")
-            .removeSuffix("]")
-            .substringBefore('%')
-            .lowercase()
+        val candidate = normalizeHost(connection.address)
         if (candidate.isEmpty()) return false
-        if (candidate == address.substringBefore('%').lowercase()) return true
-        if (candidate == serviceName.lowercase() || candidate == "$serviceName.local") return true
-        return hostnames.any { it.lowercase() == candidate }
+        if (candidate == normalizeHost(address)) return true
+        if (serviceName.isNotBlank() &&
+            (candidate == normalizeHost(serviceName) || candidate == normalizeHost("$serviceName.local"))
+        ) {
+            return true
+        }
+        return hostnames.any { normalizeHost(it) == candidate }
     }
+
+    private fun normalizeHost(value: String): String = value
+        .trim()
+        .removePrefix("[")
+        .removeSuffix("]")
+        .substringBefore('%')
+        .trimEnd('.')
+        .lowercase()
 }
 
 /**
@@ -62,51 +77,44 @@ class LanDiscoveryManager(context: Context) {
     private val appContext = context.applicationContext
     private val connectivityManager =
         appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-    private val handler = Handler(Looper.getMainLooper())
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val _hosts = MutableStateFlow<List<DiscoveredSshHost>>(emptyList())
     /** Currently discovered SSH hosts ordered by display name. */
     val hosts: StateFlow<List<DiscoveredSshHost>> = _hosts
 
-    private val _scanning = MutableStateFlow(false)
-    /** Whether service discovery is actively listening. */
-    val scanning: StateFlow<Boolean> = _scanning
-
-    private val _wifiAvailable = MutableStateFlow(false)
-    /** Whether the device is currently connected to a Wi-Fi network. */
-    val wifiAvailable: StateFlow<Boolean> = _wifiAvailable
-
     private var mdnsHosts: List<DiscoveredSshHost> = emptyList()
     private var subnetHosts: List<DiscoveredSshHost> = emptyList()
 
     private val mdnsScanner = MdnsSshScanner(appContext) { hosts ->
-        handler.post {
-            if (desired && active) {
+        mainHandler.post {
+            if (running) {
                 mdnsHosts = hosts
                 publish()
             }
         }
     }
 
-    private val subnetScanner = LanSubnetScanner(appContext) { hosts ->
-        handler.post {
-            if (desired && active) {
+    private val subnetScanner = LanSubnetScanner { hosts ->
+        mainHandler.post {
+            if (running) {
                 subnetHosts = hosts
                 publish()
             }
         }
     }
 
-    @Volatile
-    private var desired = false
-    private var active = false
+    private var started = false
+    private var running = false
+    private var activeTarget: WifiNetworkTarget? = null
     private var generation = 0
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     /** Starts discovery when the device is connected to Wi-Fi; waits for Wi-Fi otherwise. */
     fun start() {
-        desired = true
-        handler.post {
+        mainHandler.post {
+            if (started) return@post
+            started = true
             registerWifiCallback()
             syncWifiState()
         }
@@ -114,22 +122,20 @@ class LanDiscoveryManager(context: Context) {
 
     /** Stops discovery and clears discovered hosts. */
     fun stop() {
-        desired = false
-        handler.post {
+        mainHandler.post {
+            started = false
             unregisterWifiCallback()
             stopInternal()
-            _wifiAvailable.value = false
         }
     }
 
     /** Restarts discovery to refresh stale advertisements. */
     fun restart() {
-        desired = true
-        handler.post {
-            registerWifiCallback()
+        mainHandler.post {
+            if (!started) return@post
             stopInternal()
             val gen = generation
-            handler.postDelayed({ if (desired && gen == generation) syncWifiState() }, 300L)
+            mainHandler.postDelayed({ if (started && gen == generation) syncWifiState() }, 300L)
         }
     }
 
@@ -137,17 +143,13 @@ class LanDiscoveryManager(context: Context) {
         if (networkCallback != null) return
         val cm = connectivityManager ?: return
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                handler.post { if (desired) syncWifiState() }
+            private fun refresh() {
+                mainHandler.post { if (started) syncWifiState() }
             }
 
-            override fun onLost(network: Network) {
-                handler.post { if (desired) syncWifiState() }
-            }
-
-            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                handler.post { if (desired) syncWifiState() }
-            }
+            override fun onAvailable(network: Network) = refresh()
+            override fun onLost(network: Network) = refresh()
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = refresh()
         }
         networkCallback = callback
         try {
@@ -163,86 +165,76 @@ class LanDiscoveryManager(context: Context) {
     private fun unregisterWifiCallback() {
         val callback = networkCallback ?: return
         networkCallback = null
-        try {
-            connectivityManager?.unregisterNetworkCallback(callback)
-        } catch (_: Throwable) {
-        }
-    }
-
-    private fun detectWifi(): Boolean {
-        val cm = connectivityManager ?: return false
-        @Suppress("DEPRECATION")
-        val networks = cm.allNetworks
-        val fromManager = networks.any { network ->
-            cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-        }
-        if (fromManager) return true
-        return runCatching {
-            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().any { iface ->
-                iface.isUp && !iface.isLoopback &&
-                    (iface.name.startsWith("wlan", ignoreCase = true) ||
-                        iface.name.startsWith("wifi", ignoreCase = true)) &&
-                    iface.inetAddresses.toList().any { it is Inet4Address && !it.isLinkLocalAddress }
-            }
-        }.getOrDefault(false)
+        runCatching { connectivityManager?.unregisterNetworkCallback(callback) }
     }
 
     private fun syncWifiState() {
-        val hasWifi = detectWifi()
-        _wifiAvailable.value = hasWifi
-        if (hasWifi) {
-            startInternal()
-        } else {
+        if (!hasLocalNetworkPermission()) {
             stopInternal()
+            return
+        }
+        val target = appContext.findWifiNetworkTarget()
+        if (target == null) {
+            stopInternal()
+        } else {
+            startInternal(target)
         }
     }
 
-    private fun startInternal() {
-        if (active) return
-        if (!detectWifi()) {
-            _wifiAvailable.value = false
+    private fun hasLocalNetworkPermission(): Boolean =
+        Build.VERSION.SDK_INT < 37 ||
+            ContextCompat.checkSelfPermission(appContext, "android.permission.ACCESS_LOCAL_NETWORK") ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun startInternal(target: WifiNetworkTarget) {
+        val current = activeTarget
+        if (running && current != null &&
+            current.network == target.network &&
+            current.iface.name == target.iface.name
+        ) {
             return
         }
-        active = true
+        if (running) stopInternal()
+        running = true
+        activeTarget = target
         val gen = ++generation
         mdnsHosts = emptyList()
         subnetHosts = emptyList()
         _hosts.value = emptyList()
-        _scanning.value = true
-        mdnsScanner.start()
-        // Let mDNS answer first (it supplies friendly host names); if no service answers shortly
-        // after start, sweep the local subnet for TCP port 22 as a fallback.
-        handler.postDelayed({
-            if (desired && active && gen == generation) {
-                subnetScanner.start()
-            }
-        }, 1200L)
+        mdnsScanner.start(target)
+        // Let mDNS answer first (it supplies friendly host names); also sweep the local subnet
+        // shortly after start as a fallback for hosts without mDNS advertisements.
+        mainHandler.postDelayed({
+            if (running && gen == generation) subnetScanner.start(target)
+        }, SUBNET_FALLBACK_DELAY_MS)
     }
 
     private fun stopInternal() {
         generation++
-        active = false
+        running = false
+        activeTarget = null
         mdnsScanner.stop()
         subnetScanner.stop()
         mdnsHosts = emptyList()
         subnetHosts = emptyList()
         if (_hosts.value.isNotEmpty()) _hosts.value = emptyList()
-        _scanning.value = false
     }
 
     private fun publish() {
         val merged = LinkedHashMap<String, DiscoveredSshHost>()
-        for (host in subnetHosts) {
-            merged["${host.address.lowercase()}|${host.port}"] = host
-        }
-        for (host in mdnsHosts) {
-            merged["${host.address.lowercase()}|${host.port}"] = host
-        }
+        // Subnet results are plain IPs; mDNS results replace them when they describe the same
+        // endpoint so the friendly service name wins.
+        subnetHosts.forEach { merged[it.endpointKey] = it }
+        mdnsHosts.forEach { merged[it.endpointKey] = it }
         _hosts.value = merged.values.sortedWith(compareBy({ it.displayName.lowercase() }, { it.address }))
+    }
+
+    private companion object {
+        const val SUBNET_FALLBACK_DELAY_MS = 1200L
     }
 }
 
-/** Active Wi-Fi network binding and its local IPv4 interface, when available. */
+/** Active Wi-Fi network binding and its local interface, when available. */
 internal data class WifiNetworkTarget(
     val network: Network?,
     val iface: NetworkInterface,
@@ -252,23 +244,33 @@ internal data class WifiNetworkTarget(
 /**
  * Resolves the active Wi-Fi network and interface so discovery sockets can be bound explicitly
  * to Wi-Fi instead of following Android's default route (which may be cellular data).
+ *
+ * Prefers a network that exposes a usable IPv4 address because subnet probing requires IPv4;
+ * falls back to an IPv6-only Wi-Fi interface so mDNS can still operate.
  */
 internal fun Context.findWifiNetworkTarget(): WifiNetworkTarget? {
     val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     if (cm != null) {
         @Suppress("DEPRECATION")
         val networks = runCatching { cm.allNetworks }.getOrNull() ?: emptyArray()
+        var ipv6Fallback: WifiNetworkTarget? = null
         for (network in networks) {
             val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull() ?: continue
             if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue
-            val props = runCatching { cm.getLinkProperties(network) }.getOrNull()
-            val addresses = props?.linkAddresses?.map { it.address }.orEmpty()
-            val ipv4 = addresses.filterIsInstance<Inet4Address>()
-                .firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
-            val any = ipv4 ?: addresses.firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
-            val iface = any?.let { runCatching { NetworkInterface.getByInetAddress(it) }.getOrNull() }
-            if (iface != null) return WifiNetworkTarget(network, iface, ipv4)
+            val props = runCatching { cm.getLinkProperties(network) }.getOrNull() ?: continue
+            val addresses = props.linkAddresses.map { it.address }
+            val ipv4 = addresses.filterIsInstance<Inet4Address>().firstOrNull { it.isUsableHostAddress() }
+            val chosen = ipv4 ?: addresses.firstOrNull { it.isUsableHostAddress() } ?: continue
+            val iface = runCatching { NetworkInterface.getByInetAddress(chosen) }.getOrNull()
+                ?.takeIf { it.isUp }
+                ?: runCatching { NetworkInterface.getByName(props.interfaceName) }.getOrNull()
+                    ?.takeIf { it.isUp }
+                ?: continue
+            val target = WifiNetworkTarget(network, iface, ipv4)
+            if (ipv4 != null) return target
+            if (ipv6Fallback == null) ipv6Fallback = target
         }
+        if (ipv6Fallback != null) return ipv6Fallback
     }
     val interfaces = runCatching { NetworkInterface.getNetworkInterfaces()?.toList().orEmpty() }
         .getOrDefault(emptyList())
@@ -276,10 +278,14 @@ internal fun Context.findWifiNetworkTarget(): WifiNetworkTarget? {
         if (!iface.isUp || iface.isLoopback) continue
         val name = iface.name.lowercase()
         if (!name.startsWith("wlan") && !name.startsWith("wifi")) continue
-        val ipv4 = runCatching { iface.inetAddresses.toList() }.getOrDefault(emptyList())
-            .filterIsInstance<Inet4Address>()
-            .firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
-        return WifiNetworkTarget(null, iface, ipv4)
+        val addresses = runCatching { iface.inetAddresses.toList() }.getOrDefault(emptyList())
+        val ipv4 = addresses.filterIsInstance<Inet4Address>().firstOrNull { it.isUsableHostAddress() }
+        if (ipv4 != null || addresses.any { it.isUsableHostAddress() }) {
+            return WifiNetworkTarget(null, iface, ipv4)
+        }
     }
     return null
 }
+
+private fun InetAddress.isUsableHostAddress(): Boolean =
+    !isAnyLocalAddress && !isLoopbackAddress && !isLinkLocalAddress && !isMulticastAddress

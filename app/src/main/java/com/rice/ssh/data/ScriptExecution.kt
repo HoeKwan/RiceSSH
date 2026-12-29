@@ -49,11 +49,11 @@ object ScriptExecution {
         write: (ByteArray) -> Unit,
     ) {
         val normalized = content.replace("\r\n", "\n").trimEnd('\n')
-        if (!isScript(content)) {
+        if (!isScript(normalized)) {
             write(terminalBytes(normalized + "\n"))
             return
         }
-        if (isPowerShell(content)) {
+        if (isPowerShell(normalized)) {
             val encoded = Base64.getEncoder().encodeToString(normalized.toByteArray(Charsets.UTF_16LE))
             write(terminalBytes("powershell -NoLogo -NoProfile -EncodedCommand $encoded\n"))
             return
@@ -130,35 +130,31 @@ object ScriptExecution {
     private fun isInteractiveShellLine(line: String): Boolean {
         val trimmed = line.trim()
         if (trimmed.isEmpty() || trimmed.startsWith("#")) return false
-        if (Regex("^su(\\s|$)").containsMatchIn(trimmed) &&
-            !Regex("\\s-c(\\s|$)").containsMatchIn(trimmed)
-        ) {
-            return true
-        }
-        if (Regex("^sudo\\s+(-i|-s|--login|--shell)(\\s|$)").containsMatchIn(trimmed)) return true
-        if (Regex("^sudo\\s+su(\\s|$)").containsMatchIn(trimmed) &&
-            !Regex("\\s-c(\\s|$)").containsMatchIn(trimmed)
-        ) {
-            return true
-        }
-        return false
+        if (SUDO_LOGIN_SHELL.containsMatchIn(trimmed)) return true
+        return SU_INTERACTIVE.containsMatchIn(trimmed) && !SHELL_COMMAND_FLAG.containsMatchIn(trimmed)
     }
 
     /** Extracts a safe interpreter name from a shebang, defaulting to bash. */
     fun interpreterFor(content: String): String {
         val first = content.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
         if (!first.startsWith("#!")) return "bash"
-        val tokens = first.removePrefix("#!").trim().split(Regex("\\s+"))
+        val tokens = first.removePrefix("#!").trim().split(WHITESPACE)
         val firstToken = tokens.firstOrNull().orEmpty()
         val candidate = if (firstToken.substringAfterLast('/') == "env") {
             tokens.drop(1).firstOrNull { !it.startsWith("-") }.orEmpty()
         } else {
             firstToken.substringAfterLast('/')
         }
-        return candidate.takeIf { it.matches(Regex("[A-Za-z0-9._-]+")) } ?: "bash"
+        return candidate.takeIf { INTERPRETER_NAME.matches(it) } ?: "bash"
     }
 
     /** Converts LF text to CR bytes expected by an interactive remote terminal. */
     private fun terminalBytes(text: String): ByteArray =
         text.replace("\r\n", "\n").replace("\n", "\r").toByteArray(Charsets.UTF_8)
+
+    private val SU_INTERACTIVE = Regex("""^(?:sudo\s+)?su(?:\s|$)""")
+    private val SUDO_LOGIN_SHELL = Regex("""^sudo\s+(?:-i|-s|--login|--shell)(?:\s|$)""")
+    private val SHELL_COMMAND_FLAG = Regex("""\s-c(?:\s|$)""")
+    private val WHITESPACE = Regex("""\s+""")
+    private val INTERPRETER_NAME = Regex("""[A-Za-z0-9._-]+""")
 }

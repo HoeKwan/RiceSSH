@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -422,4 +423,12 @@ inline fun <reified VM : ViewModel> containerViewModel(key: String? = null, noin
         viewModelFactory { initializer { val c = app.container; create(c) } }
     }
     return viewModel(key = key, factory = factory)
+}
+
+
+/** Returns true when the current UI locale is Chinese. */
+@Composable
+fun rememberIsChineseLocale(): Boolean {
+    val configuration = LocalConfiguration.current
+    return remember(configuration) { configuration.locales[0].language.startsWith("zh") }
 }

@@ -1,106 +1,119 @@
 package com.rice.ssh.ssh
 
-import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.util.Collections
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * TCP/22 sweep of the local `/24` subnet as a fallback for SSH hosts whose mDNS advertisements
  * cannot be received on the device's Wi-Fi stack.
  *
- * Every probe socket is bound to the active Wi-Fi [android.net.Network], so the sweep never runs
- * over cellular data. A host is reported only when it accepts TCP port 22 and sends an `SSH-`
- * identification banner.
+ * Every probe socket is bound to the active Wi-Fi network, so the sweep never runs over cellular
+ * data. A host is reported only when it accepts TCP port 22 and sends an `SSH-` identification
+ * banner.
  */
 internal class LanSubnetScanner(
-    context: Context,
     private val onHosts: (List<DiscoveredSshHost>) -> Unit,
 ) {
-    private val appContext = context.applicationContext
+    private var job: Job? = null
 
-    @Volatile
-    private var generation = 0
-
-    @Volatile
-    private var running = false
-
-    /** Starts one sweep of the current Wi-Fi subnet if a sweep is not already running. */
-    fun start() {
-        if (running) return
-        running = true
-        val gen = ++generation
-        thread(name = "ricessh-lan-sweep", isDaemon = true) { sweep(gen) }
+    /** Starts one sweep of [target]'s Wi-Fi subnet if a sweep is not already running. */
+    fun start(target: WifiNetworkTarget) {
+        if (job?.isActive == true) return
+        job = CoroutineScope(Dispatchers.IO).launch { sweep(target) }
     }
 
     /** Cancels the current sweep. */
     fun stop() {
-        generation++
-        running = false
+        job?.cancel()
+        job = null
     }
 
-    private fun sweep(gen: Int) {
-        val target = appContext.findWifiNetworkTarget() ?: return
+    private suspend fun sweep(target: WifiNetworkTarget) {
         val local = target.address ?: return
-        val localInt = ipToInt(local.address)
+        val localInt = local.address.toIpv4Int()
         val base = localInt and 0xFFFFFF00.toInt()
-        val found = Collections.synchronizedList(ArrayList<DiscoveredSshHost>())
-        val pool = Executors.newFixedThreadPool(48) { runnable ->
-            Thread(runnable, "ricessh-lan-probe").apply { isDaemon = true }
-        }
-
-        for (offset in 1..254) {
-            val hostInt = base or offset
-            if (hostInt == localInt) continue
-            pool.execute {
-                if (!running || gen != generation) return@execute
-                val socket = Socket()
-                try {
-                    target.network?.let { network -> runCatching { network.bindSocket(socket) } }
-                    val address = InetAddress.getByAddress(intToBytes(hostInt)) as Inet4Address
-                    socket.connect(InetSocketAddress(address, 22), 350)
-                    socket.soTimeout = 350
-                    val buffer = ByteArray(16)
-                    val read = socket.getInputStream().read(buffer)
-                    if (read > 0 && String(buffer, 0, read, Charsets.US_ASCII).startsWith("SSH-")) {
-                        val ip = address.hostAddress ?: return@execute
-                        val snapshot = synchronized(found) {
-                            if (found.none { it.address == ip && it.port == 22 }) {
-                                found.add(DiscoveredSshHost(ip, ip, 22))
-                            }
-                            found.toList()
+        val found = ConcurrentHashMap<String, DiscoveredSshHost>()
+        val permits = Semaphore(PROBE_CONCURRENCY)
+        coroutineScope {
+            for (offset in 1..254) {
+                val hostInt = base or offset
+                if (hostInt == localInt) continue
+                launch {
+                    permits.withPermit {
+                        if (!isActive) return@withPermit
+                        val host = probe(target, hostInt) ?: return@withPermit
+                        if (isActive && found.putIfAbsent(host.endpointKey, host) == null) {
+                            onHosts(found.values.toList())
                         }
-                        if (running && gen == generation) onHosts(snapshot)
                     }
-                } catch (_: Throwable) {
-                    // Host unreachable, port closed, or probe cancelled.
-                } finally {
-                    runCatching { socket.close() }
                 }
             }
         }
-        pool.shutdown()
-        runCatching { pool.awaitTermination(6, TimeUnit.SECONDS) }
     }
 
-    private fun ipToInt(bytes: ByteArray): Int {
-        return ((bytes[0].toInt() and 0xFF) shl 24) or
-            ((bytes[1].toInt() and 0xFF) shl 16) or
-            ((bytes[2].toInt() and 0xFF) shl 8) or
-            (bytes[3].toInt() and 0xFF)
+    private fun probe(target: WifiNetworkTarget, hostInt: Int): DiscoveredSshHost? {
+        val socket = Socket()
+        return try {
+            val network = target.network
+            if (network != null && runCatching { network.bindSocket(socket) }.isFailure) return null
+            val address = InetAddress.getByAddress(hostInt.toIpv4Bytes()) as Inet4Address
+            socket.connect(InetSocketAddress(address, SSH_PORT), PROBE_TIMEOUT_MS)
+            socket.soTimeout = PROBE_TIMEOUT_MS
+            val banner = readBanner(socket)
+            if (!banner.startsWith(SSH_BANNER_PREFIX)) return null
+            val ip = address.hostAddress ?: return null
+            DiscoveredSshHost(serviceName = ip, address = ip, port = SSH_PORT)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { socket.close() }
+        }
     }
 
-    private fun intToBytes(value: Int): ByteArray {
-        return byteArrayOf(
-            ((value ushr 24) and 0xFF).toByte(),
-            ((value ushr 16) and 0xFF).toByte(),
-            ((value ushr 8) and 0xFF).toByte(),
-            (value and 0xFF).toByte(),
-        )
+    /** Reads enough of the server banner to recognize the `SSH-` protocol prefix. */
+    private fun readBanner(socket: Socket): String {
+        val buffer = ByteArray(BANNER_BUFFER_SIZE)
+        val stream = socket.getInputStream()
+        var count = 0
+        while (count < buffer.size) {
+            val read = stream.read(buffer, count, buffer.size - count)
+            if (read < 0) break
+            if (read == 0) continue
+            count += read
+            if (count >= SSH_BANNER_PREFIX.length) break
+        }
+        return String(buffer, 0, count, Charsets.US_ASCII)
+    }
+
+    private fun ByteArray.toIpv4Int(): Int =
+        ((this[0].toInt() and 0xFF) shl 24) or
+            ((this[1].toInt() and 0xFF) shl 16) or
+            ((this[2].toInt() and 0xFF) shl 8) or
+            (this[3].toInt() and 0xFF)
+
+    private fun Int.toIpv4Bytes(): ByteArray = byteArrayOf(
+        ((this ushr 24) and 0xFF).toByte(),
+        ((this ushr 16) and 0xFF).toByte(),
+        ((this ushr 8) and 0xFF).toByte(),
+        (this and 0xFF).toByte(),
+    )
+
+    private companion object {
+        const val SSH_PORT = 22
+        const val PROBE_CONCURRENCY = 48
+        const val PROBE_TIMEOUT_MS = 350
+        const val SSH_BANNER_PREFIX = "SSH-"
+        const val BANNER_BUFFER_SIZE = 16
     }
 }

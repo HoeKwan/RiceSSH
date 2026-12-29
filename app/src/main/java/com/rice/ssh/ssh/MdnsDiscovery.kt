@@ -8,7 +8,6 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.MulticastSocket
-import java.net.NetworkInterface
 import java.net.SocketTimeoutException
 import kotlin.concurrent.thread
 
@@ -16,16 +15,15 @@ import kotlin.concurrent.thread
  * Lightweight mDNS/DNS-SD scanner for SSH services advertised as `_ssh._tcp.local`.
  *
  * The multicast socket is bound to the active Wi-Fi network via [android.net.Network.bindSocket]
- * and uses only the Wi-Fi interface. This is important on Android devices where the default
- * network is cellular data while Wi-Fi remains connected to a local-only router: without network
- * binding, multicast joins and queries silently go out on the wrong network.
+ * and joins the multicast group on the Wi-Fi interface. Discovery aborts if the Wi-Fi binding
+ * fails, ensuring multicast queries never leak onto cellular data when Android's default route
+ * is mobile data.
  */
 internal class MdnsSshScanner(
     context: Context,
     private val onHosts: (List<DiscoveredSshHost>) -> Unit,
 ) {
-    private val appContext = context.applicationContext
-    private val wifiManager = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+    private val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
 
     @Volatile
     private var generation = 0
@@ -37,12 +35,12 @@ internal class MdnsSshScanner(
     private var socket: MulticastSocket? = null
     private var worker: Thread? = null
 
-    /** Starts multicast discovery if it is not already running. */
-    fun start() {
+    /** Starts multicast discovery on [target]'s Wi-Fi interface if not already running. */
+    fun start(target: WifiNetworkTarget) {
         if (running) return
         running = true
         val gen = ++generation
-        worker = thread(name = "ricessh-mdns", isDaemon = true) { runLoop(gen) }
+        worker = thread(name = "ricessh-mdns", isDaemon = true) { runLoop(gen, target) }
     }
 
     /** Stops multicast discovery. */
@@ -56,13 +54,9 @@ internal class MdnsSshScanner(
         worker = null
     }
 
-    private fun runLoop(gen: Int) {
+    private fun runLoop(gen: Int, target: WifiNetworkTarget) {
         var multicast: MulticastSocket? = null
         var lock: WifiManager.MulticastLock? = null
-        val queryNames = LinkedHashSet<String>().apply { add(SERVICE_NAME) }
-        val instances = LinkedHashMap<String, SrvRecord>()
-        val addresses = LinkedHashMap<String, MutableList<String>>()
-        val group = InetAddress.getByName(MULTICAST_ADDRESS)
         try {
             lock = runCatching {
                 wifiManager?.createMulticastLock("ricessh-mdns")?.apply {
@@ -71,62 +65,46 @@ internal class MdnsSshScanner(
                 }
             }.getOrNull()
 
-            var target = appContext.findWifiNetworkTarget()
-            while (target == null && running && gen == generation) {
-                try {
-                    Thread.sleep(500L)
-                } catch (_: InterruptedException) {
-                    break
-                }
-                target = appContext.findWifiNetworkTarget()
+            val ms = MulticastSocket(null).apply { reuseAddress = true }
+            val boundToWifi = target.network?.let { network ->
+                runCatching { network.bindSocket(ms) }.isSuccess
+            } ?: true
+            if (!boundToWifi) {
+                runCatching { ms.close() }
+                return
             }
-            val wifi = target ?: return
-            val wifiInterface = wifi.iface
-
-            val multicastSocket = MulticastSocket(null).apply {
-                reuseAddress = true
-            }
-            // Attach the socket to the Wi-Fi network before sending or joining multicast. This
-            // keeps mDNS off cellular data even when Android selects mobile data as the default.
-            wifi.network?.let { network -> runCatching { network.bindSocket(multicastSocket) } }
-            multicastSocket.apply {
-                bind(InetSocketAddress(5353))
+            ms.apply {
+                bind(InetSocketAddress(MDNS_PORT))
                 timeToLive = 255
-                soTimeout = 400
+                soTimeout = RECEIVE_TIMEOUT_MS
+                networkInterface = target.iface
             }
-            multicast = multicastSocket
-            socket = multicastSocket
+            multicast = ms
+            socket = ms
 
+            val group = InetAddress.getByName(MULTICAST_ADDRESS)
             val joined = runCatching {
-                multicastSocket.joinGroup(InetSocketAddress(group, 5353), wifiInterface)
-            }.isSuccess
-            if (!joined) {
-                runCatching { multicastSocket.joinGroup(group) }
-            }
+                ms.joinGroup(InetSocketAddress(group, MDNS_PORT), target.iface)
+            }.isSuccess || runCatching { ms.joinGroup(group) }.isSuccess
+            if (!joined) return
 
+            val resolver = MdnsResolver()
             var lastSend = 0L
-            var lastPublish = 0L
-            val buffer = ByteArray(9000)
+            val buffer = ByteArray(MAX_PACKET_SIZE)
             while (running && gen == generation) {
                 val now = System.currentTimeMillis()
-                if (now - lastSend >= 1800L) {
+                if (now - lastSend >= QUERY_INTERVAL_MS) {
                     lastSend = now
-                    sendQueries(multicastSocket, queryNames, instances, addresses, group, wifiInterface)
+                    resolver.buildQueries().forEach { data ->
+                        runCatching { ms.send(DatagramPacket(data, data.size, group, MDNS_PORT)) }
+                    }
                 }
-
                 try {
                     val packet = DatagramPacket(buffer, buffer.size)
-                    multicastSocket.receive(packet)
-                    val changed = parsePacket(packet.data, packet.length, instances, addresses, queryNames)
-                    if (changed) {
-                        val hosts = buildHosts(instances, addresses)
-                        if (hosts.isNotEmpty() || now - lastPublish > 1000L) {
-                            lastPublish = now
-                            onHosts(hosts)
-                        }
-                    }
+                    ms.receive(packet)
+                    resolver.parse(packet.data, packet.length)?.let(onHosts)
                 } catch (_: SocketTimeoutException) {
-                    // Periodic loop: resend queries and remain responsive to stop().
+                    // Periodic loop: resend queries and stay responsive to stop().
                 } catch (_: Throwable) {
                     if (!running || gen != generation) break
                 }
@@ -141,44 +119,33 @@ internal class MdnsSshScanner(
         }
     }
 
-    private fun sendQueries(
-        multicast: MulticastSocket,
-        queryNames: Set<String>,
-        instances: Map<String, SrvRecord>,
-        addresses: Map<String, List<String>>,
-        group: InetAddress,
-        wifiInterface: NetworkInterface,
-    ) {
-        val packets = ArrayList<ByteArray>()
-        packets.add(buildQuery(SERVICE_NAME, TYPE_PTR))
-        for ((name, record) in instances) {
-            if (record.port <= 0 || record.target.isEmpty()) {
-                packets.add(buildQuery(name, TYPE_ANY))
-            } else if (addresses[record.target.lowercase()].isNullOrEmpty()) {
-                packets.add(buildQuery(record.target, TYPE_A))
-            }
-        }
-        for (name in queryNames) {
-            if (name != SERVICE_NAME && !instances.containsKey(name)) {
-                packets.add(buildQuery(name, TYPE_ANY))
-            }
-        }
-        runCatching { multicast.networkInterface = wifiInterface }
-        for (data in packets) {
-            runCatching {
-                multicast.send(DatagramPacket(data, data.size, group, 5353))
-            }
-        }
+    private companion object {
+        const val SERVICE_NAME = "_ssh._tcp.local"
+        const val MULTICAST_ADDRESS = "224.0.0.251"
+        const val MDNS_PORT = 5353
+        const val QUERY_INTERVAL_MS = 1800L
+        const val RECEIVE_TIMEOUT_MS = 400
+        const val MAX_PACKET_SIZE = 9000
     }
+}
 
-    private fun parsePacket(
-        data: ByteArray,
-        length: Int,
-        instances: MutableMap<String, SrvRecord>,
-        addresses: MutableMap<String, MutableList<String>>,
-        queryNames: MutableSet<String>,
-    ): Boolean {
-        if (length < 12) return false
+/**
+ * Stateful DNS-SD response accumulator for `_ssh._tcp.local` services.
+ *
+ * Keeps only SSH service PTR/SRV records and resolves their target addresses from A/AAAA
+ * records, separating protocol parsing and query construction from socket lifecycle handling.
+ */
+private class MdnsResolver {
+    private val instances = LinkedHashMap<String, SrvRecord>()
+    private val addresses = HashMap<String, MutableList<String>>()
+
+    /**
+     * Parses one mDNS response packet and returns the current host snapshot when any relevant
+     * record changed, or null when the packet had no effect.
+     */
+    fun parse(data: ByteArray, length: Int): List<DiscoveredSshHost>? {
+        if (length < DNS_HEADER_SIZE) return null
+        if ((data[2].toInt() and FLAG_RESPONSE) == 0) return null
         val reader = DnsReader(data, length)
         reader.pos = 4
         val questionCount = reader.readU16()
@@ -188,118 +155,110 @@ internal class MdnsSshScanner(
 
         repeat(questionCount) {
             reader.readName()
-            if (reader.pos + 4 > length) return false
+            if (reader.pos + 4 > length) return null
             reader.pos += 4
         }
 
         var changed = false
-        val recordCount = answerCount + authorityCount + additionalCount
-        repeat(recordCount) {
-            if (reader.pos >= length) return changed
-            val recordName = reader.readName()
-            if (reader.pos + 10 > length) return changed
+        repeat(answerCount + authorityCount + additionalCount) {
+            if (reader.pos >= length) return if (changed) buildHosts() else null
+            val recordName = reader.readName().trimEnd('.').lowercase()
+            if (reader.pos + 10 > length) return if (changed) buildHosts() else null
             val type = reader.readU16()
             reader.readU16() // class
             reader.readU32() // ttl
             val rdLength = reader.readU16()
             val rdataStart = reader.pos
-            if (rdataStart + rdLength > length) return changed
-            val lowerName = recordName.trimEnd('.').lowercase()
+            if (rdataStart + rdLength > length) return if (changed) buildHosts() else null
             when (type) {
                 TYPE_PTR -> {
                     val target = reader.readName().trimEnd('.').lowercase()
-                    if (target.isNotEmpty()) {
-                        queryNames.add(target)
-                        if (target.endsWith("._ssh._tcp.local") && lowerName == SERVICE_NAME) {
-                            if (instances[target] == null) {
-                                instances[target] = SrvRecord(target, 0, "")
-                                changed = true
-                            }
-                        }
+                    if (recordName == SERVICE_NAME && target.endsWith(SSH_INSTANCE_SUFFIX)) {
+                        if (instances.putIfAbsent(target, SrvRecord()) == null) changed = true
                     }
                 }
                 TYPE_SRV -> {
                     // Ignore SRV records for unrelated services (AirPlay, TVs, etc.) that share
                     // the mDNS multicast group and may appear in received response packets.
-                    if (lowerName.endsWith("._ssh._tcp.local") && rdataStart + 6 <= length) {
+                    if (recordName.endsWith(SSH_INSTANCE_SUFFIX) && rdLength >= SRV_MIN_RDATA_LENGTH) {
                         reader.readU16() // priority
                         reader.readU16() // weight
                         val port = reader.readU16()
                         val target = reader.readName().trimEnd('.').lowercase()
-                        val previous = instances[lowerName]
-                        if (previous == null || previous.port != port || previous.target != target) {
-                            instances[lowerName] = SrvRecord(lowerName, port, target)
+                        val record = SrvRecord(port, target)
+                        if (instances[recordName] != record) {
+                            instances[recordName] = record
                             changed = true
                         }
-                        if (target.isNotEmpty()) queryNames.add(target)
                     }
                 }
-                TYPE_A -> {
-                    if (rdLength == 4) {
-                        val bytes = ByteArray(4)
-                        System.arraycopy(data, rdataStart, bytes, 0, 4)
-                        val address = InetAddress.getByAddress(bytes).hostAddress ?: ""
-                        if (address.isNotEmpty()) changed = addAddress(addresses, lowerName, address) || changed
-                    }
+                TYPE_A -> if (rdLength == IPV4_LENGTH) {
+                    val address = InetAddress.getByAddress(data.copyOfRange(rdataStart, rdataStart + IPV4_LENGTH))
+                        .hostAddress
+                    if (!address.isNullOrEmpty() && addAddress(recordName, address)) changed = true
                 }
-                TYPE_AAAA -> {
-                    if (rdLength == 16) {
-                        val bytes = ByteArray(16)
-                        System.arraycopy(data, rdataStart, bytes, 0, 16)
-                        val address = InetAddress.getByAddress(bytes).hostAddress ?: ""
-                        if (address.isNotEmpty()) changed = addAddress(addresses, lowerName, address) || changed
-                    }
+                TYPE_AAAA -> if (rdLength == IPV6_LENGTH) {
+                    val address = InetAddress.getByAddress(data.copyOfRange(rdataStart, rdataStart + IPV6_LENGTH))
+                        .hostAddress
+                    if (!address.isNullOrEmpty() && addAddress(recordName, address)) changed = true
                 }
             }
             reader.pos = rdataStart + rdLength
         }
-        return changed
+        return if (changed) buildHosts() else null
     }
 
-    private fun addAddress(
-        addresses: MutableMap<String, MutableList<String>>,
-        host: String,
-        address: String,
-    ): Boolean {
+    /** Builds the periodic query set: service PTR, unresolved instance SRV, and host addresses. */
+    fun buildQueries(): List<ByteArray> {
+        val queries = ArrayList<ByteArray>()
+        queries += buildQuery(SERVICE_NAME, TYPE_PTR)
+        val queriedHosts = HashSet<String>()
+        for ((instanceName, record) in instances) {
+            if (record.port <= 0 || record.target.isBlank()) {
+                queries += buildQuery(instanceName, TYPE_ANY)
+            } else {
+                val target = record.target.lowercase()
+                if (addresses[target].isNullOrEmpty() && queriedHosts.add(target)) {
+                    queries += buildQuery(record.target, TYPE_A)
+                }
+            }
+        }
+        return queries
+    }
+
+    private fun addAddress(host: String, address: String): Boolean {
         val list = addresses.getOrPut(host) { ArrayList() }
-        if (list.contains(address)) return false
+        if (address in list) return false
         list.add(address)
         return true
     }
 
-    private fun buildHosts(
-        instances: Map<String, SrvRecord>,
-        addresses: Map<String, List<String>>,
-    ): List<DiscoveredSshHost> {
+    private fun buildHosts(): List<DiscoveredSshHost> {
         val result = LinkedHashMap<String, DiscoveredSshHost>()
         for ((instanceName, record) in instances) {
-            if (!instanceName.endsWith("._ssh._tcp.local")) continue
-            val serviceIndex = instanceName.indexOf("._ssh._tcp", ignoreCase = true)
-            val instanceLabel = if (serviceIndex >= 0) instanceName.substring(0, serviceIndex) else instanceName
-            val label = instanceLabel
-                .trim()
-                .ifBlank { record.target.substringBefore('.').ifBlank { instanceName } }
+            if (!instanceName.endsWith(SSH_INSTANCE_SUFFIX)) continue
             val target = record.target.trimEnd('.').lowercase()
-            val candidates = ArrayList<String>()
-            if (target.isNotEmpty()) addresses[target]?.let { candidates.addAll(it) }
+            val label = instanceName.removeSuffix(SSH_INSTANCE_SUFFIX).trim()
+                .ifBlank { target.substringBefore('.').ifBlank { instanceName } }
+            val candidates = LinkedHashSet<String>()
+            if (target.isNotEmpty()) candidates += addresses[target].orEmpty()
             if (candidates.isEmpty()) {
-                addresses["$label.local".lowercase()]?.let { candidates.addAll(it) }
-                addresses[label.lowercase()]?.let { candidates.addAll(it) }
+                candidates += addresses["$label.local".lowercase()].orEmpty()
+                candidates += addresses[label.lowercase()].orEmpty()
             }
-            if (candidates.isEmpty()) continue
-            val address = candidates.firstOrNull { it.contains('.') } ?: candidates.first()
-            val port = record.port.takeIf { it in 1..65535 } ?: 22
+            val address = candidates.firstOrNull { it.contains('.') } ?: candidates.firstOrNull() ?: continue
+            val port = record.port.takeIf { it in 1..65535 } ?: DEFAULT_SSH_PORT
             val hostnames = buildSet {
                 if (target.isNotEmpty()) add(target)
-                if (label.isNotEmpty()) add("$label.local")
-                instanceName.takeIf { it != label }?.let { add(it) }
+                add("$label.local")
             }
-            result["$address|$port"] = DiscoveredSshHost(label, address, port, hostnames)
+            val host = DiscoveredSshHost(label, address, port, hostnames)
+            result[host.endpointKey] = host
         }
         return result.values.sortedWith(compareBy({ it.displayName.lowercase() }, { it.address }))
     }
 
-    private data class SrvRecord(val name: String, val port: Int, val target: String)
+    private data class SrvRecord(val port: Int = 0, val target: String = "")
 
     /** Minimal DNS message reader supporting compressed names. */
     private class DnsReader(private val data: ByteArray, private val length: Int) {
@@ -327,28 +286,31 @@ internal class MdnsSshScanner(
             var cursor = pos
             var jumped = false
             var steps = 0
-            while (cursor < length && steps++ < 128) {
+            while (cursor in 0 until length && steps++ < MAX_NAME_STEPS) {
                 val len = data[cursor].toInt() and 0xFF
-                if (len == 0) {
-                    cursor++
-                    if (!jumped) pos = cursor
-                    break
-                }
-                if ((len and 0xC0) == 0xC0) {
-                    if (cursor + 1 >= length) break
-                    val pointer = ((len and 0x3F) shl 8) or (data[cursor + 1].toInt() and 0xFF)
-                    if (!jumped) {
-                        pos = cursor + 2
-                        jumped = true
+                when {
+                    len == 0 -> {
+                        cursor++
+                        if (!jumped) pos = cursor
+                        return builder.toString()
                     }
-                    cursor = pointer
-                    continue
+                    (len and 0xC0) == 0xC0 -> {
+                        if (cursor + 1 >= length) return builder.toString()
+                        val pointer = ((len and 0x3F) shl 8) or (data[cursor + 1].toInt() and 0xFF)
+                        if (!jumped) {
+                            pos = cursor + 2
+                            jumped = true
+                        }
+                        cursor = pointer
+                    }
+                    else -> {
+                        if (cursor + 1 + len > length) return builder.toString()
+                        if (builder.isNotEmpty()) builder.append('.')
+                        builder.append(String(data, cursor + 1, len, Charsets.UTF_8))
+                        cursor += 1 + len
+                        if (!jumped) pos = cursor
+                    }
                 }
-                if (cursor + 1 + len > length) break
-                if (builder.isNotEmpty()) builder.append('.')
-                builder.append(String(data, cursor + 1, len, Charsets.UTF_8))
-                cursor += 1 + len
-                if (!jumped) pos = cursor
             }
             return builder.toString()
         }
@@ -380,7 +342,14 @@ internal class MdnsSshScanner(
 
     private companion object {
         const val SERVICE_NAME = "_ssh._tcp.local"
-        const val MULTICAST_ADDRESS = "224.0.0.251"
+        const val SSH_INSTANCE_SUFFIX = "._ssh._tcp.local"
+        const val DNS_HEADER_SIZE = 12
+        const val FLAG_RESPONSE = 0x80
+        const val SRV_MIN_RDATA_LENGTH = 6
+        const val IPV4_LENGTH = 4
+        const val IPV6_LENGTH = 16
+        const val DEFAULT_SSH_PORT = 22
+        const val MAX_NAME_STEPS = 128
         const val TYPE_A = 1
         const val TYPE_PTR = 12
         const val TYPE_AAAA = 28

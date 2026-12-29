@@ -123,10 +123,13 @@ object CommandCatalog {
      * The six former Linux domain categories collapse into the single `linux` category, while the
      * retired `linux-backup` category becomes uncategorized.
      */
-    fun normalizeCategoryId(id: String): String = when (id) {
-        "linux-backup" -> UNCATEGORIZED_COMMAND_CATEGORY_ID
-        in legacyLinuxCategoryIds -> "linux"
-        else -> id
+    fun normalizeCategoryId(id: String): String {
+        val clean = id.trim()
+        return when (clean) {
+            "custom", "linux-backup" -> UNCATEGORIZED_COMMAND_CATEGORY_ID
+            in legacyLinuxCategoryIds -> "linux"
+            else -> clean
+        }
     }
 
     /** Returns built-in categories followed by user-created categories. */
@@ -703,6 +706,53 @@ object CommandCatalog {
             builtIn = true,
             description = item.description,
         )
+    }
+
+    /** Converts a persisted custom command into the shared runtime entry model. */
+    fun entryFromSnippet(snippet: Snippet): CommandEntry = CommandEntry(
+        id = snippet.id,
+        name = snippet.name,
+        content = snippet.content,
+        categoryId = normalizeCategoryId(snippet.categoryId),
+        builtIn = false,
+        description = snippet.description.ifBlank { null },
+    )
+
+    /** Returns built-in entries followed by converted [customSnippets]. */
+    fun allEntries(customSnippets: List<Snippet>): List<CommandEntry> =
+        builtInEntries() + customSnippets.map(::entryFromSnippet)
+
+    /** Menu categories and entries available for one connection's assigned category set. */
+    data class MenuSelection(
+        val categories: List<CommandCategory>,
+        val entries: List<CommandEntry>,
+    )
+
+    /**
+     * Resolves the commands shown by the terminal menu for a connection.
+     *
+     * Uncategorized entries are always available at the top level. Categorized entries require
+     * both an assignment to the connection and an enabled category in settings.
+     */
+    fun menuSelection(
+        customSnippets: List<Snippet>,
+        customCategories: List<CommandCategory>,
+        assignedCategoryIds: Set<String>,
+        disabledCategoryIds: Set<String>,
+    ): MenuSelection {
+        val availableCategories = combinedCategories(customCategories)
+        val knownCategoryIds = availableCategories.mapTo(HashSet()) { it.id }
+        val categories = availableCategories.filter {
+            it.id in assignedCategoryIds && it.id !in disabledCategoryIds
+        }
+        val entries = allEntries(customSnippets).filter { entry ->
+            val categoryId = normalizeCategoryId(entry.categoryId)
+            categoryId.isBlank() ||
+                (categoryId in knownCategoryIds &&
+                    categoryId !in disabledCategoryIds &&
+                    categoryId in assignedCategoryIds)
+        }
+        return MenuSelection(categories, entries)
     }
 
     /** Looks up built-in content by identifier for startup-script resolution. */

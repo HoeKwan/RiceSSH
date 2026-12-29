@@ -49,7 +49,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -72,6 +71,7 @@ import com.rice.ssh.ui.common.SelectField
 import com.rice.ssh.ui.common.TextInput
 import com.rice.ssh.ui.common.ToastEffect
 import com.rice.ssh.ui.common.containerViewModel
+import com.rice.ssh.ui.common.rememberIsChineseLocale
 import kotlinx.coroutines.launch
 
 /**
@@ -94,11 +94,17 @@ class ConnectionEditViewModel(
     /** True while creating a new connection. */
     var isNew by mutableStateOf(connectionId == null)
     /** Display name or label for the connection. */
-    var nickname by mutableStateOf("")
+    var nickname by mutableStateOf(if (connectionId == null) presetNickname?.trim().orEmpty() else "")
     /** Host name or IP address; blank for local connections. */
-    var address by mutableStateOf("")
+    var address by mutableStateOf(if (connectionId == null) presetAddress?.trim().orEmpty() else "")
     /** Port text, unused for local connections. */
-    var port by mutableStateOf("22")
+    var port by mutableStateOf(
+        if (connectionId == null) {
+            (presetPort?.takeIf { it in 1..65535 } ?: ConnectionType.SSH.defaultPort).toString()
+        } else {
+            ConnectionType.SSH.defaultPort.toString()
+        },
+    )
     /** Selected transport protocol. */
     var type by mutableStateOf(ConnectionType.SSH)
     /** Selected identity for SSH or Mosh connections. */
@@ -138,17 +144,7 @@ class ConnectionEditViewModel(
         viewModelScope.launch {
             identities = container.identityRepo.all()
             customCategories = container.snippetRepo.allCustomCategories()
-            val customSnippets = container.snippetRepo.all().map { snippet ->
-                CommandEntry(
-                    id = snippet.id,
-                    name = snippet.name,
-                    content = snippet.content,
-                    categoryId = snippet.categoryId,
-                    description = snippet.description.ifBlank { null },
-                    builtIn = false,
-                )
-            }
-            commandEntries = CommandCatalog.builtInEntries() + customSnippets
+            commandEntries = CommandCatalog.allEntries(container.snippetRepo.all())
             groups = container.connectionRepo.allGroups()
             allConnections = container.connectionRepo.all()
             if (connectionId != null) {
@@ -167,12 +163,6 @@ class ConnectionEditViewModel(
                     selectedGroups = container.connectionRepo.groupIdsFor(conn.id).toSet()
                     snippetCategories = conn.snippetCategories
                 }
-            } else {
-                isNew = true
-                type = ConnectionType.SSH
-                presetAddress?.takeIf { it.isNotBlank() }?.let { address = it }
-                presetPort?.takeIf { it in 1..65535 }?.let { port = it.toString() }
-                presetNickname?.takeIf { it.isNotBlank() }?.let { nickname = it }
             }
         }
     }
@@ -263,7 +253,7 @@ fun ConnectionEditScreen(
     presetNickname: String? = null,
 ) {
     val vmKey = connectionId?.let { "conn-$it" }
-        ?: "conn-new:${presetAddress.orEmpty()}:${presetPort ?: 0}:${presetNickname.orEmpty()}"
+        ?: "conn-new:${presetAddress.orEmpty().hashCode()}:${presetPort ?: 0}:${presetNickname.orEmpty().hashCode()}"
     val vm = containerViewModel(key = vmKey) {
         ConnectionEditViewModel(it, connectionId, presetAddress, presetPort, presetNickname)
     }
@@ -277,8 +267,7 @@ fun ConnectionEditScreen(
     var identityMenu by remember { mutableStateOf(false) }
     var viaMenu by remember { mutableStateOf(false) }
     var snippetMenu by remember { mutableStateOf(false) }
-    val configuration = LocalConfiguration.current
-    val chinese = remember(configuration) { configuration.locales[0].language.startsWith("zh") }
+    val chinese = rememberIsChineseLocale()
 
     Scaffold(
         topBar = {

@@ -359,7 +359,7 @@ class SyncManager(
                     sortOrder = p.sortOrder,
                     snippetCategories = encodeCommandCategoryIds(
                         p.snippetCategories
-                            .map { CommandCatalog.normalizeCategoryId(it) }
+                            .map(CommandCatalog::normalizeCategoryId)
                             .filter { it.isNotBlank() }
                             .toSet(),
                     ),
@@ -381,7 +381,7 @@ class SyncManager(
                         created = e.created,
                         sortOrder = e.sortOrder,
                         snippetCategories = decodeCommandCategoryIds(e.snippetCategories)
-                            .map { CommandCatalog.normalizeCategoryId(it) }
+                            .map(CommandCatalog::normalizeCategoryId)
                             .filter { it.isNotBlank() }
                             .sorted(),
                     )
@@ -450,16 +450,11 @@ class SyncManager(
             tombstones = tombstones,
             decode = { item ->
                 val p = json.decodeFromString<SnippetPayload>(crypto.decryptWithPassphrase(item.payload, pass))
-                val categoryId = CommandCatalog.normalizeCategoryId(p.categoryId)
                 SnippetEntity(
                     id = item.id,
                     name = p.name,
                     content = p.content,
-                    categoryId = if (categoryId.isBlank() || categoryId == "custom") {
-                        UNCATEGORIZED_COMMAND_CATEGORY_ID
-                    } else {
-                        categoryId
-                    },
+                    categoryId = CommandCatalog.normalizeCategoryId(p.categoryId),
                     description = p.description,
                     modified = item.modified,
                 )

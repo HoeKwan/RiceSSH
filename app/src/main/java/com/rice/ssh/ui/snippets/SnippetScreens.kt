@@ -59,7 +59,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -87,6 +86,7 @@ import com.rice.ssh.ui.common.SelectField
 import com.rice.ssh.ui.common.TextInput
 import com.rice.ssh.ui.common.TonalIcon
 import com.rice.ssh.ui.common.containerViewModel
+import com.rice.ssh.ui.common.rememberIsChineseLocale
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -144,8 +144,7 @@ fun CommandListScreen(
     val customCategories by vm.categories.collectAsState()
     val settings by vm.settings.collectAsState()
     val context = LocalContext.current
-    val configuration = LocalConfiguration.current
-    val chinese = remember(configuration) { configuration.locales[0].language.startsWith("zh") }
+    val chinese = rememberIsChineseLocale()
 
     var query by remember { mutableStateOf("") }
     var categoryFilter by remember { mutableStateOf<String?>(null) }
@@ -155,18 +154,7 @@ fun CommandListScreen(
     var collapsedCategories by remember { mutableStateOf(setOf<String>()) }
 
     val builtIns = remember { CommandCatalog.builtInEntries() }
-    val customEntries = remember(snippets) {
-        snippets.map { snippet ->
-            CommandEntry(
-                id = snippet.id,
-                name = snippet.name,
-                content = snippet.content,
-                categoryId = snippet.categoryId,
-                description = snippet.description.ifBlank { null },
-                builtIn = false,
-            )
-        }
-    }
+    val customEntries = remember(snippets) { snippets.map(CommandCatalog::entryFromSnippet) }
     val allEntries = remember(builtIns, customEntries) { builtIns + customEntries }
     val disabled = settings.disabledCommandCategories
     val displayCategories = remember(customCategories) { CommandCatalog.displayCategories(customCategories) }
@@ -174,22 +162,27 @@ fun CommandListScreen(
         displayCategories.associate { it.id to CommandCatalog.categoryName(it.id, chinese, customCategories) }
     }
 
-    val filtered = allEntries.filter { entry ->
-        val categoryOk = categoryFilter == null || entry.categoryId == categoryFilter
+    val filtered = remember(allEntries, categoryNames, query, categoryFilter) {
         val lowerQuery = query.trim().lowercase()
-        val queryOk = lowerQuery.isEmpty() ||
-            entry.name.lowercase().contains(lowerQuery) ||
-            entry.content.lowercase().contains(lowerQuery) ||
-            entry.description.orEmpty().lowercase().contains(lowerQuery) ||
-            categoryNames[entry.categoryId].orEmpty().lowercase().contains(lowerQuery)
-        categoryOk && queryOk
+        allEntries.filter { entry ->
+            val categoryOk = categoryFilter == null || entry.categoryId == categoryFilter
+            val queryOk = lowerQuery.isEmpty() ||
+                entry.name.lowercase().contains(lowerQuery) ||
+                entry.content.lowercase().contains(lowerQuery) ||
+                entry.description.orEmpty().lowercase().contains(lowerQuery) ||
+                categoryNames[entry.categoryId].orEmpty().lowercase().contains(lowerQuery)
+            categoryOk && queryOk
+        }
     }
 
-    val groups = displayCategories.mapNotNull { category ->
-        val items = filtered.filter { it.categoryId == category.id }
-        val showEmptyCategory = items.isEmpty() &&
-            (categoryFilter == category.id || (!category.builtIn && query.isBlank() && categoryFilter == null))
-        if (items.isEmpty() && !showEmptyCategory) null else category to items
+    val groups = remember(filtered, displayCategories, query, categoryFilter) {
+        displayCategories.mapNotNull { category ->
+            val items = filtered.filter { it.categoryId == category.id }
+            val showEmptyCategory = items.isEmpty() &&
+                (categoryFilter == category.id ||
+                    (!category.builtIn && query.isBlank() && categoryFilter == null))
+            if (items.isEmpty() && !showEmptyCategory) null else category to items
+        }
     }
 
     Scaffold(
@@ -530,16 +523,7 @@ class CommandEditViewModel(
             }
             val template = templateId?.let { id ->
                 CommandCatalog.builtInEntries().firstOrNull { it.id == id }
-                    ?: container.snippetRepo.get(id)?.let { snippet ->
-                        CommandEntry(
-                            id = snippet.id,
-                            name = snippet.name,
-                            content = snippet.content,
-                            categoryId = snippet.categoryId,
-                            description = snippet.description.ifBlank { null },
-                            builtIn = false,
-                        )
-                    }
+                    ?: container.snippetRepo.get(id)?.let(CommandCatalog::entryFromSnippet)
             } ?: return@launch
             isNew = true
             name = template.name
@@ -591,8 +575,7 @@ fun CommandEditScreen(
     LaunchedEffect(vm.saved) { if (vm.saved) onSaved() }
     var confirmDelete by remember { mutableStateOf(false) }
     var categoryMenu by remember { mutableStateOf(false) }
-    val configuration = LocalConfiguration.current
-    val chinese = remember(configuration) { configuration.locales[0].language.startsWith("zh") }
+    val chinese = rememberIsChineseLocale()
     val categoryOptions = remember(vm.customCategories) {
         listOf(CommandCatalog.uncategorizedCategory) + CommandCatalog.combinedCategories(vm.customCategories)
     }

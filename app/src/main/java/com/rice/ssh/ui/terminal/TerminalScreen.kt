@@ -106,7 +106,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -161,6 +160,7 @@ import com.rice.ssh.ui.common.FieldLabel
 import com.rice.ssh.ui.common.RiceDialog
 import com.rice.ssh.ui.common.RiceTopBar
 import com.rice.ssh.ui.common.containerViewModel
+import com.rice.ssh.ui.common.rememberIsChineseLocale
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -541,31 +541,14 @@ class TerminalViewModel(private val container: AppContainer, private val arg: St
             val settings = container.prefs.current()
             val assigned = session?.connection?.snippetCategories.orEmpty()
             customCategories = customCategoryRows
-            val customEntries = custom.map { snippet ->
-                CommandEntry(
-                    id = snippet.id,
-                    name = snippet.name,
-                    content = snippet.content,
-                    categoryId = snippet.categoryId,
-                    description = snippet.description.ifBlank { null },
-                    builtIn = false,
-                )
-            }
-            val disabled = settings.disabledCommandCategories
-            val availableCategories = CommandCatalog.combinedCategories(customCategoryRows)
-            commandCategories = availableCategories.filter { category ->
-                category.id in assigned && category.id !in disabled
-            }
-            val existingCategoryIds = availableCategories.mapTo(HashSet()) { it.id }
-            commandEntries = (CommandCatalog.builtInEntries() + customEntries).filter { entry ->
-                val categoryId = entry.categoryId
-                when {
-                    categoryId.isBlank() -> true
-                    categoryId !in existingCategoryIds -> false
-                    categoryId in disabled -> false
-                    else -> categoryId in assigned
-                }
-            }
+            val selection = CommandCatalog.menuSelection(
+                customSnippets = custom,
+                customCategories = customCategoryRows,
+                assignedCategoryIds = assigned,
+                disabledCategoryIds = settings.disabledCommandCategories,
+            )
+            commandCategories = selection.categories
+            commandEntries = selection.entries
         }
     }
 
@@ -598,8 +581,7 @@ class TerminalViewModel(private val container: AppContainer, private val arg: St
 @Composable
 fun TerminalScreen(arg: String, onExit: () -> Unit) {
     val context = LocalContext.current
-    val configuration = LocalConfiguration.current
-    val chinese = remember(configuration) { configuration.locales[0].language.startsWith("zh") }
+    val chinese = rememberIsChineseLocale()
     val container = (context.applicationContext as RiceApp).container
     val vm = containerViewModel(key = "terminal-$arg") { TerminalViewModel(it, arg) }
     val scope = rememberCoroutineScope()
@@ -1022,6 +1004,9 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
     }
 
 
+    val commandsByCategory = remember(vm.commandEntries) {
+        vm.commandEntries.groupBy { it.categoryId }
+    }
     if (menuOpen) {
         val terminalMenuTitle = stringResource(R.string.term_terminal_menu)
         val commandMenuTitle = stringResource(R.string.sn_title)
@@ -1091,12 +1076,12 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
                         MenuAction(stringResource(R.string.common_return), icon = Icons.AutoMirrored.Filled.ArrowBack) {
                             snippetsOpen = false
                         }
-                        val uncategorized = vm.commandEntries.filter { it.categoryId.isBlank() }
+                        val uncategorized = commandsByCategory[""].orEmpty()
                         if (vm.commandCategories.isEmpty() && uncategorized.isEmpty()) {
                             CommandEmptyMessage(stringResource(R.string.cmd_none))
                         } else {
                             vm.commandCategories.forEach { category ->
-                                val entries = vm.commandEntries.filter { it.categoryId == category.id }
+                                val entries = commandsByCategory[category.id].orEmpty()
                                 Row(
                                     Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
                                         .clickable { selectedCategoryId = category.id }
@@ -1135,7 +1120,7 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
                         MenuAction(stringResource(R.string.common_return), icon = Icons.AutoMirrored.Filled.ArrowBack) {
                             selectedCategoryId = null
                         }
-                        val entries = vm.commandEntries.filter { it.categoryId == activeCategoryId }
+                        val entries = commandsByCategory[activeCategoryId].orEmpty()
                         if (entries.isEmpty()) {
                             CommandEmptyMessage(stringResource(R.string.cmd_none))
                         } else {
