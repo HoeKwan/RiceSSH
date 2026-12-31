@@ -725,8 +725,10 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
         onExit()
     }
 
-    val topKeyboard = settings?.popupKeyboardPosition == 0
-    val bottomKeyboard = settings?.popupKeyboardPosition == 1
+    val keyboardPosition = settings?.popupKeyboardPosition ?: 1
+    val topKeyboard = keyboardPosition == 0
+    val bottomKeyboard = keyboardPosition == 1
+    val hideKeyBarOnTap = settings?.keyBarHideOnTap ?: true
 
 
     val appDark = isAppInDarkTheme(settings?.darkTheme ?: 0)
@@ -746,6 +748,8 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
         }
     }
     val imeVisible = WindowInsets.isImeVisible
+    val toggleKeyBarOnTap: () -> Unit = { if (hideKeyBarOnTap && imeVisible) keyBarVisible = !keyBarVisible }
+    LaunchedEffect(hideKeyBarOnTap) { if (!hideKeyBarOnTap) keyBarVisible = true }
 
     Box(Modifier.fillMaxSize().background(Color(theme.background))) {
         if (vm.state != SessionState.CONNECTED) {
@@ -776,18 +780,7 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
         Column(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding(),
         ) {
-            if (topKeyboard && settings?.popupKeyboardPosition != 2 && keyBarVisible) {
-                TerminalKeyBar(
-                    theme = theme,
-                    imeVisible = imeVisible,
-                    terminalView = { terminalView },
-                    latchVersion = latchTick,
-                    row1 = keyBarRow1,
-                    row2 = keyBarRow2,
-                    hapticEnabled = settings?.keyBarHaptic ?: true,
-                    onInvalidate = { latchTick++ },
-                )
-            }
+            Box(Modifier.fillMaxWidth().height(if (topKeyboard && keyBarVisible) KeyBarStyle.TotalHeight else 0.dp))
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (s != null) {
@@ -803,7 +796,7 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
                                 tv.onLatchChanged = { latchTick++ }
                                 tv.onInput = { bytes -> s.transport.write(bytes) }
                                 tv.onLongPress = { menuOpen = true; selectedCategoryId = null; vm.refreshCommands() }
-                                tv.onSingleTap = { if (imeVisible) keyBarVisible = !keyBarVisible }
+                                tv.onSingleTap = toggleKeyBarOnTap
                                 tv.onSelectionChanged = { active, phase ->
                                     selecting = active
                                     selectionPhase = phase
@@ -827,7 +820,7 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
                             tv.onInput = { bytes -> s.transport.write(bytes) }
 
 
-                            tv.onSingleTap = { if (imeVisible) keyBarVisible = !keyBarVisible }
+                            tv.onSingleTap = toggleKeyBarOnTap
                             val cfg = settings
                             tv.disableSecureKeyboard = cfg?.disableSecureKeyboard ?: false
                             tv.pinchZoomEnabled = cfg?.pinchZoomFontSize ?: false
@@ -857,7 +850,30 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
                 }
             }
 
-            if (bottomKeyboard && settings?.popupKeyboardPosition != 2 && keyBarVisible) {
+            Box(Modifier.fillMaxWidth().height(if (bottomKeyboard && keyBarVisible) KeyBarStyle.TotalHeight else 0.dp)) {
+                if (bottomKeyboard && keyBarVisible) {
+                    TerminalKeyBar(
+                        theme = theme,
+                        imeVisible = imeVisible,
+                        terminalView = { terminalView },
+                        latchVersion = latchTick,
+                        row1 = keyBarRow1,
+                        row2 = keyBarRow2,
+                        hapticEnabled = settings?.keyBarHaptic ?: true,
+                        onInvalidate = { latchTick++ },
+                    )
+                }
+            }
+        }
+        // Rendered after the terminal so the key bar stays above the interop view layer.
+        if (vm.state == SessionState.CONNECTED && topKeyboard && keyBarVisible) {
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .fillMaxWidth()
+                    .height(KeyBarStyle.TotalHeight),
+            ) {
                 TerminalKeyBar(
                     theme = theme,
                     imeVisible = imeVisible,

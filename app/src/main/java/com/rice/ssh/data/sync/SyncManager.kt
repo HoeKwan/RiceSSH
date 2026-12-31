@@ -802,6 +802,7 @@ class SyncManager(
         Keys.EMULATOR_TYPE to s.emulatorType,
         Keys.BELL to s.bellMode.toString(),
         Keys.KEYBOARD_POSITION to s.popupKeyboardPosition.toString(),
+        Keys.KEYBAR_HIDE_ON_TAP to s.keyBarHideOnTap.toString(),
         Keys.AUTOCOMPLETE to s.terminalAutocomplete.toString(),
         Keys.MOSH to s.moshServerCommand,
         Keys.AGENT to s.agentForwarding.toString(),
@@ -828,6 +829,7 @@ class SyncManager(
         const val EMULATOR_TYPE = "emulatorType"
         const val BELL = "bellMode"
         const val KEYBOARD_POSITION = "keyboardPosition"
+        const val KEYBAR_HIDE_ON_TAP = "keyBarHideOnTap"
         const val AUTOCOMPLETE = "autocomplete"
         const val MOSH = "moshCommand"
         const val AGENT = "agentForwarding"

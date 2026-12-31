@@ -38,13 +38,14 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
  * @property keyBarRow1 Comma-separated key IDs shown on the first extra key-bar row.
  * @property keyBarRow2 Comma-separated key IDs shown on the second extra key-bar row.
  * @property keyBarHaptic Whether key-bar taps trigger haptic feedback.
+ * @property keyBarHideOnTap Whether tapping the terminal toggles key-bar visibility.
  * @property volumeKeyFontSize Whether hardware volume keys adjust terminal font size.
  * @property pinchZoomFontSize Whether pinch gestures adjust terminal font size.
  * @property keepScreenOn Whether the terminal keeps the display awake while visible.
  * @property utf8 Whether terminal input/output uses UTF-8.
  * @property emulatorType Terminal TERM value advertised to the remote shell.
  * @property bellMode Terminal bell handling mode.
- * @property popupKeyboardPosition Position used for the auxiliary keyboard popup.
+ * @property popupKeyboardPosition Position of the extra key bar relative to the terminal.
  * @property terminalAutocomplete Whether terminal input autocomplete is enabled.
  * @property moshServerCommand Command used to start `mosh-server` on a remote host.
  * @property agentForwarding Whether SSH agent forwarding is requested for new sessions.
@@ -86,6 +87,7 @@ data class AppSettings(
     val keyBarRow1: String = KeyBarKeys.DEFAULT_ROW1,
     val keyBarRow2: String = KeyBarKeys.DEFAULT_ROW2,
     val keyBarHaptic: Boolean = true,
+    val keyBarHideOnTap: Boolean = true,
     val volumeKeyFontSize: Boolean = true,
     val pinchZoomFontSize: Boolean = false,
     val keepScreenOn: Boolean = false,
@@ -169,6 +171,7 @@ class AppPrefs(private val context: Context) {
         val keyBarRow1 = stringPreferencesKey("terminal:keybar_row1")
         val keyBarRow2 = stringPreferencesKey("terminal:keybar_row2")
         val keyBarHaptic = booleanPreferencesKey("terminal:keybar_haptic")
+        val keyBarHideOnTap = booleanPreferencesKey("terminal:keybar_hide_on_tap")
         val volumeKeyFontSize = booleanPreferencesKey("terminal:volume_font_size")
         val pinchZoomFontSize = booleanPreferencesKey("terminal:pinch_font_size")
         val keepScreenOn = booleanPreferencesKey("terminal:keep_screen_on")
@@ -223,6 +226,7 @@ class AppPrefs(private val context: Context) {
         keyBarRow1 = this[Keys.keyBarRow1] ?: KeyBarKeys.DEFAULT_ROW1,
         keyBarRow2 = this[Keys.keyBarRow2] ?: KeyBarKeys.DEFAULT_ROW2,
         keyBarHaptic = this[Keys.keyBarHaptic] ?: true,
+        keyBarHideOnTap = this[Keys.keyBarHideOnTap] ?: true,
         volumeKeyFontSize = this[Keys.volumeKeyFontSize] ?: true,
         pinchZoomFontSize = this[Keys.pinchZoomFontSize] ?: false,
         keepScreenOn = this[Keys.keepScreenOn] ?: false,
@@ -292,6 +296,8 @@ class AppPrefs(private val context: Context) {
     }
     /** Persists whether extra key-bar taps produce haptic feedback. */
     suspend fun setKeyBarHaptic(value: Boolean) = edit { it[Keys.keyBarHaptic] = value }
+    /** Persists whether tapping the terminal toggles key-bar visibility. */
+    suspend fun setKeyBarHideOnTap(value: Boolean) = edit { it[Keys.keyBarHideOnTap] = value }
     /** Persists whether volume keys resize the terminal font. */
     suspend fun setVolumeKeyFontSize(value: Boolean) = edit { it[Keys.volumeKeyFontSize] = value }
     /** Persists whether pinch gestures resize the terminal font. */
@@ -438,6 +444,7 @@ class AppPrefs(private val context: Context) {
             values["keyBarRow1"]?.let { prefs[Keys.keyBarRow1] = it }
             values["keyBarRow2"]?.let { prefs[Keys.keyBarRow2] = it }
             values["keyBarHaptic"]?.toBooleanStrictOrNull()?.let { prefs[Keys.keyBarHaptic] = it }
+            values["keyBarHideOnTap"]?.toBooleanStrictOrNull()?.let { prefs[Keys.keyBarHideOnTap] = it }
             values["volumeKeyFontSize"]?.toBooleanStrictOrNull()?.let { prefs[Keys.volumeKeyFontSize] = it }
             values["pinchZoomFontSize"]?.toBooleanStrictOrNull()?.let { prefs[Keys.pinchZoomFontSize] = it }
             values["keepScreenOn"]?.toBooleanStrictOrNull()?.let { prefs[Keys.keepScreenOn] = it }

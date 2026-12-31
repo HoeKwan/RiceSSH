@@ -343,6 +343,8 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     fun setAutocomplete(v: Boolean) = update { container.prefs.setTerminalAutocomplete(v) }
     /** Persists extra-key haptic feedback. */
     fun setKeyBarHaptic(v: Boolean) = update { container.prefs.setKeyBarHaptic(v) }
+    /** Persists whether tapping the terminal toggles key-bar visibility. */
+    fun setKeyBarHideOnTap(v: Boolean) = update { container.prefs.setKeyBarHideOnTap(v) }
     /** Persists the SSH agent-forwarding preference. */
     fun setAgentForwarding(v: Boolean) = update { container.prefs.setAgentForwarding(v) }
     /** Persists the default remote mosh-server command. */
@@ -426,19 +428,21 @@ fun SettingsScreen(
                     Choice(2, stringResource(R.string.settings_bell_notification)),
                 ), s.bellMode) { vm.setBellMode(it as Int) }
                 RowDivider()
+                SwitchRow(stringResource(R.string.settings_autocomplete), s.terminalAutocomplete, stringResource(R.string.settings_autocomplete_desc)) { vm.setAutocomplete(it) }
+            }
+
+            SettingsSection(stringResource(R.string.settings_section_keybar), Icons.Default.Keyboard) {
                 SelectorRow(stringResource(R.string.settings_keyboard_position), listOf(
                     Choice(0, stringResource(R.string.settings_keyboard_top)),
                     Choice(1, stringResource(R.string.settings_keyboard_bottom)),
                     Choice(2, stringResource(R.string.settings_disabled)),
                 ), s.popupKeyboardPosition) { vm.setKeyboardPosition(it as Int) }
                 RowDivider()
-                SwitchRow(stringResource(R.string.settings_autocomplete), s.terminalAutocomplete, stringResource(R.string.settings_autocomplete_desc)) { vm.setAutocomplete(it) }
-            }
-
-            SettingsSection(stringResource(R.string.settings_section_keybar), Icons.Default.Keyboard) {
                 ValueRow(stringResource(R.string.settings_keybar_config), stringResource(R.string.settings_keybar_config_desc)) { onOpenKeyBarSettings() }
                 RowDivider()
                 SwitchRow(stringResource(R.string.settings_haptic), s.keyBarHaptic, stringResource(R.string.settings_haptic_desc)) { vm.setKeyBarHaptic(it) }
+                RowDivider()
+                SwitchRow(stringResource(R.string.settings_keybar_hide_on_tap), s.keyBarHideOnTap, stringResource(R.string.settings_keybar_hide_on_tap_desc)) { vm.setKeyBarHideOnTap(it) }
             }
 
             SettingsSection(stringResource(R.string.settings_section_ssh), Icons.Default.Key) {
