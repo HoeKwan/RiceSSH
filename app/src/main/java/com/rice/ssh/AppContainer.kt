@@ -34,7 +34,7 @@ import com.rice.ssh.ssh.SessionManager
  * @property hostKeyRepo Repository for trusted SSH host keys.
  * @property syncManager Two-way encrypted WebDAV synchronisation coordinator.
  * @property updateManager GitHub Releases update checker and APK download coordinator.
- * @property notifications Notification channel helper for session and bell alerts.
+ * @property notifications Notification channel helper for active sessions.
  * @property sessionManager Manager that owns all live terminal sessions.
  */
 class AppContainer(val context: Context) {
@@ -60,7 +60,7 @@ class AppContainer(val context: Context) {
     val syncManager = SyncManager(connectionRepo, identityRepo, sshKeyRepo, snippetRepo, portForwardRepo, prefs, crypto, context)
     /** GitHub Releases update checker and APK download coordinator. */
     val updateManager = UpdateManager(context)
-    /** Notification helper for session status and terminal bell events. */
+    /** Notification helper for active session status. */
     val notifications = AppNotifications(context)
     /** Manager responsible for creating, tracking, and closing live sessions. */
     val sessionManager = SessionManager(this)

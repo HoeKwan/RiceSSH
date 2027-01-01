@@ -268,7 +268,7 @@
     <string name="settings_terminal_type">Terminal type</string>
     <string name="settings_bell">Bell mode</string>
     <string name="settings_bell_vibrate">Vibrate device</string>
-    <string name="settings_bell_notification">Show notification</string>
+    <string name="settings_bell_tone">Beep device</string>
     <string name="settings_keyboard_position">Key bar position</string>
     <string name="settings_keyboard_top">Above terminal</string>
     <string name="settings_keyboard_bottom">Below terminal</string>
@@ -513,14 +513,11 @@
     <string name="transport_shell_exited">Shell exited with code %1$d</string>
     <string name="notif_channel_sessions">Active sessions</string>
     <string name="notif_channel_sessions_desc">Keeps SSH, Telnet and local sessions connected in the background</string>
-    <string name="notif_channel_bell">Terminal bell</string>
-    <string name="notif_channel_bell_desc">Notified when a terminal bell rings</string>
     <string name="notif_starting_session">Starting session…</string>
     <string name="notif_connecting">Connecting…</string>
     <string name="notif_authenticating">Authenticating…</string>
     <string name="notif_disconnected">Disconnected</string>
     <string name="notif_disconnect">Disconnect</string>
-    <string name="notif_bell_text">A background session rang the bell</string>
     <string name="common_copy_of">Copy of %1$s</string>
     <string name="term_passphrase_prompt_title">Private key passphrase</string>
     <string name="term_passphrase_prompt_msg">Enter the passphrase for the key “%1$s”</string>

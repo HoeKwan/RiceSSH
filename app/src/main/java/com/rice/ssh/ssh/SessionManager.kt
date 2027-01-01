@@ -3,6 +3,8 @@ package com.rice.ssh.ssh
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -43,6 +45,17 @@ class SessionManager(private val container: AppContainer) {
 
     private val nextNotificationId = AtomicInteger(4200)
     private val scope = CoroutineScope(Dispatchers.IO)
+
+    /**
+     * Reusable low-volume tone generator for the terminal bell sound.
+     *
+     * The generator uses the notification audio stream so the beep honours the device's
+     * notification volume and silent mode. Initialization is lazy and guarded because some
+     * audio configurations can fail to create a native ToneGenerator instance.
+     */
+    private val bellTone: ToneGenerator? by lazy {
+        runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, BELL_TONE_VOLUME) }.getOrNull()
+    }
 
     /** Finds a live session by key, returning null for null or unknown keys. */
     fun find(sessionKey: String?): TermSession? = sessionKey?.let { key -> _sessions.value.firstOrNull { it.sessionKey == key } }
@@ -253,7 +266,7 @@ class SessionManager(private val container: AppContainer) {
         cm.setPrimaryClip(ClipData.newPlainText("RiceSSH", text))
     }
 
-    /** Applies the configured bell behaviour: silent, vibrate, or notification. */
+    /** Applies the configured bell behaviour: silent, vibration, or a subtle device beep. */
     private fun handleBell(settings: AppSettings) {
         when (settings.bellMode) {
             1 -> {
@@ -268,13 +281,24 @@ class SessionManager(private val container: AppContainer) {
                 } catch (_: Throwable) {
                 }
             }
-            2 -> container.notifications.postBellNotification()
+            2 -> {
+                try {
+                    bellTone?.startTone(ToneGenerator.TONE_PROP_BEEP, BELL_TONE_DURATION_MS)
+                } catch (_: Throwable) {
+                }
+            }
         }
     }
 
-    /** Logging constants for session management. */
+    /** Logging constants and bell tone parameters for session management. */
     companion object {
         /** Logcat tag. */
         private const val TAG = "SessionManager"
+
+        /** Low output volume (out of 100) that keeps the terminal bell subtle. */
+        private const val BELL_TONE_VOLUME = 35
+
+        /** Duration of the short terminal beep in milliseconds. */
+        private const val BELL_TONE_DURATION_MS = 120
     }
 }

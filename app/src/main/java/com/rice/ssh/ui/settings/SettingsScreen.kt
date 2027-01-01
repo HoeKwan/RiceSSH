@@ -419,7 +419,7 @@ fun SettingsScreen(
                 SelectorRow(stringResource(R.string.settings_bell), listOf(
                     Choice(0, stringResource(R.string.settings_disabled)),
                     Choice(1, stringResource(R.string.settings_bell_vibrate)),
-                    Choice(2, stringResource(R.string.settings_bell_notification)),
+                    Choice(2, stringResource(R.string.settings_bell_tone)),
                 ), s.bellMode) { vm.setBellMode(it as Int) }
                 RowDivider()
                 SwitchRow(stringResource(R.string.settings_keep_screen_on), s.keepScreenOn, stringResource(R.string.settings_keep_screen_on_desc)) { vm.setKeepScreenOn(it) }

@@ -15,11 +15,11 @@ import com.rice.ssh.ssh.TermSession
 import com.rice.ssh.ui.MainActivity
 
 /**
- * Creates notification channels and builds terminal-session and bell notifications.
+ * Creates notification channels and builds ongoing terminal-session notifications.
  *
  * Session notifications are low-importance ongoing notifications while connected, with a
  * chronometer starting at [TermSession.connectedAt], a disconnect action, and a content intent
- * that routes back to [MainActivity]. The bell channel posts user-visible alert notifications.
+ * that routes back to [MainActivity].
  */
 class AppNotifications(private val context: Context) {
 
@@ -30,7 +30,7 @@ class AppNotifications(private val context: Context) {
         createChannels()
     }
 
-    /** Registers the session and bell notification channels; repeated calls are idempotent. */
+    /** Registers the ongoing session notification channels; repeated calls are idempotent. */
     private fun createChannels() {
         val sessionChannel = NotificationChannel(
             CHANNEL_SESSIONS,
@@ -40,13 +40,7 @@ class AppNotifications(private val context: Context) {
             description = context.getString(R.string.notif_channel_sessions_desc)
             setShowBadge(false)
         }
-        val bellChannel = NotificationChannel(
-            CHANNEL_BELL,
-            context.getString(R.string.notif_channel_bell),
-            NotificationManager.IMPORTANCE_DEFAULT,
-        ).apply { description = context.getString(R.string.notif_channel_bell_desc) }
         manager.createNotificationChannel(sessionChannel)
-        manager.createNotificationChannel(bellChannel)
     }
 
     /** Builds the brief ongoing notification required while starting foreground service. */
@@ -121,24 +115,6 @@ class AppNotifications(private val context: Context) {
         return builder.build()
     }
 
-    /** Posts a dismissible bell alert that opens the app. */
-    fun postBellNotification() {
-        val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pending = PendingIntent.getActivity(
-            context, 9999, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val n = NotificationCompat.Builder(context, CHANNEL_BELL)
-            .setSmallIcon(R.drawable.ic_stat_terminal)
-            .setContentTitle(context.getString(R.string.notif_channel_bell))
-            .setContentText(context.getString(R.string.notif_bell_text))
-            .setContentIntent(pending)
-            .setAutoCancel(true)
-            .build()
-        manager.notify(BELL_NOTIFICATION_ID, n)
-    }
-
     /** Formats a compact protocol-aware endpoint subtitle for a connected session. */
     private fun sessionSubtitle(session: TermSession): String {
         val connection = session.connection
@@ -154,12 +130,8 @@ class AppNotifications(private val context: Context) {
     companion object {
         /** Channel ID for ongoing terminal-session notifications. */
         const val CHANNEL_SESSIONS = "sessions"
-        /** Channel ID for terminal bell alerts. */
-        const val CHANNEL_BELL = "bell"
         /** Notification ID used by the foreground-service placeholder. */
         const val PLACEHOLDER_ID = 4199
-        /** Fixed notification ID for bell alerts. */
-        const val BELL_NOTIFICATION_ID = 4198
         /** Intent action requesting navigation to a specific session. */
         const val ACTION_OPEN_SESSION = "com.rice.ssh.OPEN_SESSION"
         /** Intent extra carrying a session key. */

@@ -12,7 +12,7 @@
     <!-- Foreground service keeps live terminal sessions and notifications alive. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <!-- Posts ongoing session notifications and terminal bell alerts. -->
+    <!-- Posts ongoing session notifications. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Haptic feedback for key-bar presses and terminal bell vibration. -->
     <uses-permission android:name="android.permission.VIBRATE" />

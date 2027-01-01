@@ -268,7 +268,7 @@
     <string name="settings_terminal_type">终端类型</string>
     <string name="settings_bell">铃声模式</string>
     <string name="settings_bell_vibrate">设备震动</string>
-    <string name="settings_bell_notification">显示通知</string>
+    <string name="settings_bell_tone">设备响铃</string>
     <string name="settings_keyboard_position">按键栏位置</string>
     <string name="settings_keyboard_top">终端上方</string>
     <string name="settings_keyboard_bottom">终端下方</string>
@@ -513,14 +513,11 @@
     <string name="transport_shell_exited">Shell 已退出，退出码 %1$d</string>
     <string name="notif_channel_sessions">活动会话</string>
     <string name="notif_channel_sessions_desc">在后台保持 SSH、Telnet 和本地会话连接</string>
-    <string name="notif_channel_bell">终端铃声</string>
-    <string name="notif_channel_bell_desc">终端铃声响起时通知</string>
     <string name="notif_starting_session">正在启动会话…</string>
     <string name="notif_connecting">正在连接…</string>
     <string name="notif_authenticating">正在认证…</string>
     <string name="notif_disconnected">已断开</string>
     <string name="notif_disconnect">断开连接</string>
-    <string name="notif_bell_text">后台会话响起了铃声</string>
     <string name="common_copy_of">%1$s 的副本</string>
     <string name="term_passphrase_prompt_title">密钥口令</string>
     <string name="term_passphrase_prompt_msg">请输入密钥“%1$s”的口令</string>
