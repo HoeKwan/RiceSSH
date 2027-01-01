@@ -266,7 +266,7 @@
     <string name="settings_utf8">UTF-8 charset</string>
     <string name="settings_utf8_desc">Use UTF-8 encoding for terminal input/output</string>
     <string name="settings_terminal_type">Terminal type</string>
-    <string name="settings_bell">Bell mode</string>
+    <string name="settings_bell">Terminal sound</string>
     <string name="settings_bell_vibrate">Vibrate device</string>
     <string name="settings_bell_tone">Beep device</string>
     <string name="settings_keyboard_position">Key bar position</string>
