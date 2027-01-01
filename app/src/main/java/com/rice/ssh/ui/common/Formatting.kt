@@ -41,6 +41,22 @@ fun sshKeySummary(key: SshKey): String = when {
 }
 
 @Composable
+/** Formats a compact key type label such as RSA2048 or ED25519 for dense list subtitles. */
+fun sshKeyTypeLabel(key: SshKey): String {
+    val algorithm = key.algorithm.trim().uppercase()
+        .removePrefix("SSH-")
+        .replace("_", "")
+        .replace("-", "")
+    if (algorithm.isBlank()) return stringResource(R.string.keys_summary_fallback)
+    val hasEmbeddedBits = algorithm.any { it.isDigit() }
+    return if (!hasEmbeddedBits && key.bits > 0 && (algorithm == "RSA" || algorithm.contains("ECDSA"))) {
+        "$algorithm${key.bits}"
+    } else {
+        algorithm
+    }
+}
+
+@Composable
 /** Builds a human-readable endpoint summary for a local, remote, or SOCKS port forward. */
 fun portForwardDescription(forward: PortForward, connectionAddress: String?): String = when (forward.mode) {
     ForwardMode.LOCAL -> stringResource(

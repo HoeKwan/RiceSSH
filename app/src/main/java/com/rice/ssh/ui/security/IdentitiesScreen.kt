@@ -4,6 +4,7 @@ import androidx.compose.ui.res.stringResource
 import com.rice.ssh.R
 import com.rice.ssh.ui.common.sshKeyDisplayName
 import com.rice.ssh.ui.common.sshKeySummary
+import com.rice.ssh.ui.common.sshKeyTypeLabel
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -87,6 +88,7 @@ import com.rice.ssh.ui.common.TonalIcon
 import com.rice.ssh.ui.common.containerViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -104,6 +106,11 @@ class IdentitiesViewModel(private val container: AppContainer) : ViewModel() {
     /** All saved identities. */
     val identities: StateFlow<List<Identity>> = container.identityRepo.identities
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Saved SSH keys indexed by ID for resolving each identity's key type label. */
+    val keys: StateFlow<Map<String, SshKey>> = container.sshKeyRepo.keys
+        .map { list -> list.associateBy { it.id } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     /** Deletes the identity with [id]. */
     fun delete(id: String) {
@@ -223,6 +230,7 @@ private class IdentityFormViewModel(
 fun IdentitiesScreen(onBack: () -> Unit) {
     val vm = containerViewModel { IdentitiesViewModel(it) }
     val identities by vm.identities.collectAsState()
+    val keys by vm.keys.collectAsState()
     var deleteTarget by remember { mutableStateOf<Identity?>(null) }
 
     var showDialog by remember { mutableStateOf(false) }
@@ -301,8 +309,12 @@ fun IdentitiesScreen(onBack: () -> Unit) {
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 val parts = mutableListOf<String>()
+                                if (identity.username.isNotBlank()) parts.add(identity.username)
                                 if (identity.hasPassword) parts.add(stringResource(R.string.identity_password))
-                                if (identity.hasPrivateKey) parts.add(stringResource(R.string.identity_key))
+                                if (identity.hasPrivateKey) {
+                                    parts.add(stringResource(R.string.identity_key))
+                                    identity.sshKeyId?.let { keys[it] }?.let { key -> parts.add(sshKeyTypeLabel(key)) }
+                                }
                                 Text(
                                     parts.joinToString(" · ").ifEmpty { stringResource(R.string.identity_no_credentials) },
                                     style = MaterialTheme.typography.bodySmall,
