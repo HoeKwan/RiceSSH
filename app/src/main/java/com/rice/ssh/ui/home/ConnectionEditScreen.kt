@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -53,7 +54,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,10 +62,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -78,7 +80,9 @@ import com.rice.ssh.data.CommandEntry
 import com.rice.ssh.data.Connection
 import com.rice.ssh.data.ConnectionGroup
 import com.rice.ssh.data.ConnectionType
+import com.rice.ssh.data.ForwardMode
 import com.rice.ssh.data.Identity
+import com.rice.ssh.data.PortForward
 import com.rice.ssh.ui.common.ConfirmDialog
 import com.rice.ssh.ui.common.FieldLabel
 import com.rice.ssh.ui.common.RiceDialog
@@ -88,10 +92,8 @@ import com.rice.ssh.ui.common.TextInput
 import com.rice.ssh.ui.common.ToastEffect
 import com.rice.ssh.ui.common.connectionTypeLabel
 import com.rice.ssh.ui.common.containerViewModel
+import com.rice.ssh.ui.common.portForwardDescription
 import com.rice.ssh.ui.common.rememberIsChineseLocale
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
@@ -111,8 +113,10 @@ class ConnectionEditViewModel(
 ) : ViewModel() {
     /** True once initial loading has started. */
     var loaded by mutableStateOf(false)
+    /** Stable identifier used for the saved connection and its draft port-forward rules. */
+    val connectionDraftId: String = connectionId ?: java.util.UUID.randomUUID().toString()
     /** True while creating a new connection. */
-    var isNew by mutableStateOf(connectionId == null)
+    val isNew: Boolean = connectionId == null
     /** Display name or label for the connection. */
     var nickname by mutableStateOf(if (connectionId == null) presetNickname?.trim().orEmpty() else "")
     /** Host name or IP address; blank for local connections. */
@@ -157,10 +161,11 @@ class ConnectionEditViewModel(
     /** Set when the editor should navigate back. */
     var saved by mutableStateOf(false)
 
-    /** Live count of port-forward rules attached to this connection. */
-    val portForwardCount = container.portForwardRepo.portForwards
-        .map { list -> list.count { it.connectionId == connectionId } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+    /** Port-forward rules edited together with this connection and persisted on save. */
+    var forwardRules by mutableStateOf<List<PortForward>>(emptyList())
+        private set
+    /** Rule identifiers loaded from storage, used to remove deleted rules on save. */
+    private var originalForwardIds: Set<String> = emptySet()
 
     /** Loads reference data and an existing connection once. */
     fun load() {
@@ -175,7 +180,6 @@ class ConnectionEditViewModel(
             if (connectionId != null) {
                 val conn = container.connectionRepo.get(connectionId)
                 if (conn != null) {
-                    isNew = false
                     nickname = conn.nickname
                     address = conn.address
                     port = conn.port.toString()
@@ -188,8 +192,27 @@ class ConnectionEditViewModel(
                     selectedGroups = container.connectionRepo.groupIdsFor(conn.id).toSet()
                     snippetCategories = conn.snippetCategories
                 }
+                val rules = container.portForwardRepo.all().filter { it.connectionId == connectionId }
+                val draftIds = forwardRules.map { it.id }.toSet()
+                forwardRules = rules.filterNot { it.id in draftIds } + forwardRules
+                originalForwardIds = rules.map { it.id }.toSet()
             }
         }
+    }
+
+    /** Adds a new draft rule or replaces the existing rule with the same identifier. */
+    fun upsertForward(forward: PortForward) {
+        val normalized = forward.copy(connectionId = connectionDraftId)
+        forwardRules = if (forwardRules.any { it.id == normalized.id }) {
+            forwardRules.map { if (it.id == normalized.id) normalized else it }
+        } else {
+            forwardRules + normalized
+        }
+    }
+
+    /** Removes a draft rule; deletion is persisted only when the connection is saved. */
+    fun removeForward(id: String) {
+        forwardRules = forwardRules.filterNot { it.id == id }
     }
 
     /** Switches transport type and updates the default port when appropriate. */
@@ -213,7 +236,7 @@ class ConnectionEditViewModel(
         }
     }
 
-    /** Validates and persists the connection and its group memberships. */
+    /** Validates and persists the connection, group memberships, and staged port forwards. */
     fun save() {
         val t = type
         val addr = address.trim()
@@ -222,12 +245,9 @@ class ConnectionEditViewModel(
             if (addr.isBlank()) { error = container.context.getString(R.string.conn_host_required); return }
             if (parsedPort == null || parsedPort !in 1..65535) { error = container.context.getString(R.string.conn_port_range); return }
         }
-        if (t == ConnectionType.MOSH) {
-            if (addr.isBlank()) { error = container.context.getString(R.string.conn_host_required); return }
-        }
         if (viaId != null && viaId == connectionId) { error = container.context.getString(R.string.conn_via_self); return }
         val conn = Connection(
-            id = connectionId ?: java.util.UUID.randomUUID().toString(),
+            id = connectionDraftId,
             nickname = nickname.trim(),
             address = addr,
             port = parsedPort ?: 0,
@@ -239,10 +259,13 @@ class ConnectionEditViewModel(
             backspaceMode = backspaceMode,
             snippetCategories = snippetCategories,
         )
+        val removedForwardIds = originalForwardIds - forwardRules.map { it.id }.toSet()
+        val stagedForwards = forwardRules.map { it.copy(connectionId = connectionDraftId) }
         viewModelScope.launch {
             try {
                 val result = container.connectionRepo.save(conn)
                 container.connectionRepo.setGroups(result.id, selectedGroups)
+                container.portForwardRepo.replaceForConnection(result.id, stagedForwards, removedForwardIds)
                 saved = true
             } catch (e: Throwable) {
                 error = e.message ?: container.context.getString(R.string.common_save_failed)
@@ -274,7 +297,6 @@ class ConnectionEditViewModel(
  * @param presetAddress Optional host address prefilled for a new connection.
  * @param presetPort Optional port prefilled for a new connection.
  * @param presetNickname Optional nickname prefilled for a new connection.
- * @param onOpenPortForwards Opens the port-forward management page for a saved SSH connection.
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -285,7 +307,6 @@ fun ConnectionEditScreen(
     presetAddress: String? = null,
     presetPort: Int? = null,
     presetNickname: String? = null,
-    onOpenPortForwards: (() -> Unit)? = null,
 ) {
     val vmKey = connectionId?.let { "conn-$it" }
         ?: "conn-new:${presetAddress.orEmpty().hashCode()}:${presetPort ?: 0}:${presetNickname.orEmpty().hashCode()}"
@@ -296,7 +317,6 @@ fun ConnectionEditScreen(
     LaunchedEffect(vm.saved) { if (vm.saved) onSaved() }
     ToastEffect(vm.error) { vm.error = null }
 
-    val forwardCount by vm.portForwardCount.collectAsState()
     val fieldShape = MaterialTheme.shapes.small
 
     var menuOpen by remember { mutableStateOf(false) }
@@ -305,6 +325,8 @@ fun ConnectionEditScreen(
     var identityMenu by remember { mutableStateOf(false) }
     var viaMenu by remember { mutableStateOf(false) }
     var snippetMenu by remember { mutableStateOf(false) }
+    var forwardEditorOpen by remember { mutableStateOf(false) }
+    var editingForward by remember { mutableStateOf<PortForward?>(null) }
     val chinese = rememberIsChineseLocale()
 
     Scaffold(
@@ -494,51 +516,56 @@ fun ConnectionEditScreen(
                 }
             }
 
-            if (!vm.isNew && vm.type == ConnectionType.SSH && onOpenPortForwards != null) {
+            if (vm.type == ConnectionType.SSH) {
                 EditorSectionCard(
                     title = stringResource(R.string.pf_title),
                     subtitle = stringResource(R.string.conn_port_forwarding_subtitle),
-                    icon = Icons.Default.Share,
+                    icon = Icons.Default.SwapHoriz,
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            stringResource(R.string.pf_title),
-                            style = MaterialTheme.typography.titleSmall,
+                            stringResource(R.string.conn_port_forwarding_desc),
                             modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        TextButton(onClick = onOpenPortForwards) {
+                        TextButton(onClick = {
+                            editingForward = null
+                            forwardEditorOpen = true
+                        }) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(stringResource(R.string.conn_add_rule))
                         }
                     }
-                    EditorHint(stringResource(R.string.conn_port_forwarding_desc))
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenPortForwards),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                    if (vm.forwardRules.isEmpty()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                if (forwardCount == 0) {
-                                    stringResource(R.string.conn_port_forwarding_empty)
-                                } else {
-                                    stringResource(R.string.conn_port_forwarding_count, forwardCount)
-                                },
+                                stringResource(R.string.conn_port_forwarding_empty),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
                             )
-                            TextButton(onClick = onOpenPortForwards) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(stringResource(R.string.conn_add_rule))
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            vm.forwardRules.forEach { forward ->
+                                PortForwardRuleRow(
+                                    forward = forward,
+                                    connectionAddress = vm.address,
+                                    onEdit = {
+                                        editingForward = forward
+                                        forwardEditorOpen = true
+                                    },
+                                    onDelete = { vm.removeForward(forward.id) },
+                                )
                             }
                         }
                     }
@@ -626,6 +653,20 @@ fun ConnectionEditScreen(
             onDismiss = { confirmDelete = false },
         )
     }
+    if (forwardEditorOpen) {
+        PortForwardEditorDialog(
+            initial = editingForward,
+            onDismiss = {
+                forwardEditorOpen = false
+                editingForward = null
+            },
+            onConfirm = { forward ->
+                vm.upsertForward(forward)
+                forwardEditorOpen = false
+                editingForward = null
+            },
+        )
+    }
     if (newGroupDialog) {
         var name by remember { mutableStateOf("") }
         RiceDialog(
@@ -640,6 +681,255 @@ fun ConnectionEditScreen(
             dismissButton = { TextButton(onClick = { newGroupDialog = false }) { Text(stringResource(R.string.common_cancel)) } },
         ) {
             TextInput(stringResource(R.string.home_group_name), name, { name = it })
+        }
+    }
+}
+
+/**
+ * Compact rule summary shown inside the connection editor.
+ *
+ * Tapping the row edits the staged rule; the trailing delete button removes it from the draft
+ * list without touching stored data until the connection is saved.
+ */
+@Composable
+private fun PortForwardRuleRow(
+    forward: PortForward,
+    connectionAddress: String,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val description = portForwardDescription(forward, connectionAddress)
+    val modeLabel = when (forward.mode) {
+        ForwardMode.LOCAL -> stringResource(R.string.pf_local)
+        ForwardMode.REMOTE -> stringResource(R.string.pf_remote)
+        ForwardMode.SOCKS -> "SOCKS"
+    }
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onEdit),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Default.SwapHoriz,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    forward.name.ifBlank { description },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "$modeLabel · $description",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    Icons.Default.Delete,
+                    contentDescription = stringResource(R.string.pf_delete),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Dialog for creating or editing a staged port-forward rule.
+ *
+ * Validates mode-specific host and port requirements locally, then returns the completed rule
+ * to the connection editor without writing to storage. Storage is updated only when the parent
+ * connection is saved.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PortForwardEditorDialog(
+    initial: PortForward?,
+    onDismiss: () -> Unit,
+    onConfirm: (PortForward) -> Unit,
+) {
+    val context = LocalContext.current
+    val fieldShape = MaterialTheme.shapes.small
+    var name by remember(initial?.id) { mutableStateOf(initial?.name.orEmpty()) }
+    var mode by remember(initial?.id) { mutableStateOf(initial?.mode ?: ForwardMode.LOCAL) }
+    var host by remember(initial?.id) { mutableStateOf(initial?.host?.ifBlank { "127.0.0.1" } ?: "127.0.0.1") }
+    var localPort by remember(initial?.id) {
+        mutableStateOf(initial?.localPort?.takeIf { it > 0 }?.toString().orEmpty())
+    }
+    var remotePort by remember(initial?.id) {
+        mutableStateOf(initial?.remotePort?.takeIf { it > 0 }?.toString().orEmpty())
+    }
+    var formError by remember(initial?.id) { mutableStateOf<String?>(null) }
+
+    fun submit() {
+        val lp = localPort.toIntOrNull()
+        val rp = remotePort.toIntOrNull()
+        val validationError = when (mode) {
+            ForwardMode.LOCAL -> when {
+                lp == null || lp !in 1024..65535 -> R.string.pf_local_port_high
+                host.isBlank() -> R.string.pf_remote_host_required
+                rp == null || rp !in 1..65535 -> R.string.pf_remote_port_range
+                else -> null
+            }
+            ForwardMode.REMOTE -> when {
+                lp == null || lp !in 1..65535 -> R.string.pf_remote_port_range
+                host.isBlank() -> R.string.pf_local_host_required
+                rp == null || rp !in 1..65535 -> R.string.pf_local_port_range
+                else -> null
+            }
+            ForwardMode.SOCKS -> if (lp == null || lp !in 1024..65535) R.string.pf_local_port_high else null
+        }
+        if (validationError != null) {
+            formError = context.getString(validationError)
+            return
+        }
+        onConfirm(
+            PortForward(
+                id = initial?.id ?: java.util.UUID.randomUUID().toString(),
+                name = name.trim(),
+                connectionId = initial?.connectionId.orEmpty(),
+                mode = mode,
+                host = if (mode == ForwardMode.SOCKS) "127.0.0.1" else host.trim(),
+                localPort = lp ?: 0,
+                remotePort = if (mode == ForwardMode.SOCKS) 0 else (rp ?: 0),
+                modified = initial?.modified ?: 0L,
+            ),
+        )
+    }
+
+    RiceDialog(
+        icon = Icons.Default.SwapHoriz,
+        title = stringResource(if (initial == null) R.string.pf_new else R.string.pf_edit),
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = { submit() }) { Text(stringResource(R.string.common_save)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
+        },
+    ) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            formError?.let { message ->
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            TextInput(
+                label = stringResource(R.string.common_name),
+                value = name,
+                onValueChange = { name = it; formError = null },
+                hint = stringResource(R.string.pf_name_hint),
+                shape = fieldShape,
+            )
+            FieldLabel(stringResource(R.string.pf_type))
+            val modes = listOf(ForwardMode.LOCAL, ForwardMode.REMOTE, ForwardMode.SOCKS)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                modes.forEachIndexed { index, item ->
+                    SegmentedButton(
+                        selected = mode == item,
+                        onClick = { mode = item; formError = null },
+                        shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
+                        icon = {},
+                    ) {
+                        Text(
+                            when (item) {
+                                ForwardMode.LOCAL -> stringResource(R.string.pf_local)
+                                ForwardMode.REMOTE -> stringResource(R.string.pf_remote)
+                                ForwardMode.SOCKS -> "SOCKS"
+                            },
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+            when (mode) {
+                ForwardMode.LOCAL -> {
+                    TextInput(
+                        label = stringResource(R.string.pf_remote_host),
+                        value = host,
+                        onValueChange = { host = it; formError = null },
+                        hint = stringResource(R.string.pf_remote_host_hint),
+                        shape = fieldShape,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TextInput(
+                            label = stringResource(R.string.pf_local_port),
+                            value = localPort,
+                            onValueChange = { localPort = it.filter { ch -> ch.isDigit() }; formError = null },
+                            modifier = Modifier.weight(1f),
+                            hint = "≥1024",
+                            keyboardType = KeyboardType.Number,
+                            shape = fieldShape,
+                        )
+                        TextInput(
+                            label = stringResource(R.string.pf_remote_port),
+                            value = remotePort,
+                            onValueChange = { remotePort = it.filter { ch -> ch.isDigit() }; formError = null },
+                            modifier = Modifier.weight(1f),
+                            hint = "1-65535",
+                            keyboardType = KeyboardType.Number,
+                            shape = fieldShape,
+                        )
+                    }
+                }
+                ForwardMode.REMOTE -> {
+                    TextInput(
+                        label = stringResource(R.string.pf_local_host),
+                        value = host,
+                        onValueChange = { host = it; formError = null },
+                        hint = stringResource(R.string.pf_local_host_hint),
+                        shape = fieldShape,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TextInput(
+                            label = stringResource(R.string.pf_remote_port),
+                            value = localPort,
+                            onValueChange = { localPort = it.filter { ch -> ch.isDigit() }; formError = null },
+                            modifier = Modifier.weight(1f),
+                            hint = "1-65535",
+                            keyboardType = KeyboardType.Number,
+                            shape = fieldShape,
+                        )
+                        TextInput(
+                            label = stringResource(R.string.pf_local_port),
+                            value = remotePort,
+                            onValueChange = { remotePort = it.filter { ch -> ch.isDigit() }; formError = null },
+                            modifier = Modifier.weight(1f),
+                            hint = "1-65535",
+                            keyboardType = KeyboardType.Number,
+                            shape = fieldShape,
+                        )
+                    }
+                }
+                ForwardMode.SOCKS -> {
+                    TextInput(
+                        label = stringResource(R.string.pf_local_port),
+                        value = localPort,
+                        onValueChange = { localPort = it.filter { ch -> ch.isDigit() }; formError = null },
+                        hint = stringResource(R.string.pf_socks_hint),
+                        keyboardType = KeyboardType.Number,
+                        shape = fieldShape,
+                    )
+                }
+            }
         }
     }
 }

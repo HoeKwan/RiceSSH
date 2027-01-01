@@ -697,7 +697,7 @@ private fun Snippet.toEntity() = SnippetEntity(
  * deleted. Deletes by rule ID record a sync tombstone; duplicate names use a localised
  * "Copy of" suffix.
  */
-class PortForwardRepository(private val db: RiceDatabase, private val appContext: Context) {
+class PortForwardRepository(private val db: RiceDatabase) {
     private val dao: PortForwardDao = db.portForwardDao()
     private val deletedDao: DeletedItemDao = db.deletedItemDao()
 
@@ -722,11 +722,28 @@ class PortForwardRepository(private val db: RiceDatabase, private val appContext
         deletedDao.upsert(DeletedItemEntity(id, COL_PORT_FORWARDS, stamp()))
     }
 
-    /** Creates a duplicate of an existing rule with a new ID and localised copy name. */
-    suspend fun duplicate(id: String): PortForward? {
-        val original = get(id) ?: return null
-        val copy = original.copy(id = java.util.UUID.randomUUID().toString(), name = appContext.getString(R.string.common_copy_of, original.name), modified = 0)
-        return save(copy)
+    /**
+     * Replaces the stored rules owned by one connection with a staged draft in one transaction.
+     *
+     * Removed rule identifiers receive sync tombstones, and every surviving rule receives a
+     * fresh modification timestamp and the owning connection identifier.
+     */
+    suspend fun replaceForConnection(
+        connectionId: String,
+        rules: List<PortForward>,
+        removedIds: Set<String>,
+    ) {
+        val now = stamp()
+        db.withTransaction {
+            removedIds.forEach { id ->
+                dao.deleteById(id)
+                deletedDao.upsert(DeletedItemEntity(id, COL_PORT_FORWARDS, now))
+            }
+            rules.forEach { rule ->
+                val updated = rule.copy(connectionId = connectionId, modified = now)
+                dao.upsert(updated.toEntity())
+            }
+        }
     }
 
     /** Writes a raw port-forward row during sync without changing its timestamp. */

@@ -46,10 +46,8 @@ import com.rice.ssh.service.AppNotifications
 import com.rice.ssh.ssh.ParsedConnectionUri
 import com.rice.ssh.ssh.parseConnectionUri
 import com.rice.ssh.ui.home.ConnectionEditScreen
-import com.rice.ssh.ui.forwards.PortForwardEditScreen
 import com.rice.ssh.ui.snippets.CommandEditScreen
 import com.rice.ssh.ui.snippets.CommandListScreen
-import com.rice.ssh.ui.forwards.PortForwardsScreen
 import com.rice.ssh.ui.home.HomeScreen
 import com.rice.ssh.ui.security.KnownHostsScreen
 import com.rice.ssh.ui.security.IdentitiesScreen
@@ -323,7 +321,6 @@ private fun RiceNavHost(
                     val encodedName = Uri.encode(host.displayName)
                     go("connection/new?address=$encodedAddress&port=${host.port}&name=$encodedName")
                 },
-                onOpenPortForwards = { id -> go("connection/forwards/$id") },
                 onOpenTerminal = { id -> go("terminal/${Uri.encode("connection:$id")}") },
                 onQuickConnect = { parsed -> go("terminal/${Uri.encode("quick:" + parsedToUriString(parsed))}") },
                 onOpenSession = { key -> go("terminal/${Uri.encode("session:$key")}") },
@@ -338,18 +335,6 @@ private fun RiceNavHost(
         }
         composable("knownhosts") {
             KnownHostsScreen(onBack = { nav.popBackStack() })
-        }
-        composable(
-            "connection/forwards/{id}",
-            arguments = listOf(navArgument("id") { type = NavType.StringType }),
-        ) { entry ->
-            val id = entry.arguments?.getString("id").orEmpty()
-            PortForwardsScreen(
-                connectionId = id,
-                onBack = { nav.popBackStack() },
-                onNew = { connId -> go("forward/new/$connId") },
-                onEdit = { forwardId -> go("forward/edit/$forwardId") },
-            )
         }
         composable(
             "connection/new?address={address}&port={port}&name={name}",
@@ -370,22 +355,7 @@ private fun RiceNavHost(
         }
         composable("connection/edit/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
             val id = entry.arguments?.getString("id")
-            ConnectionEditScreen(connectionId = id, onBack = { nav.popBackStack() }, onSaved = { nav.popBackStack() }, onOpenPortForwards = { nav.navigate("connection/forwards/$id") })
-        }
-                composable(
-            "forward/new/{connId}",
-            arguments = listOf(navArgument("connId") { type = NavType.StringType }),
-        ) { entry ->
-            val connId = entry.arguments?.getString("connId").orEmpty()
-            PortForwardEditScreen(
-                forwardId = null,
-                presetConnectionId = connId,
-                onBack = { nav.popBackStack() },
-                onSaved = { nav.popBackStack() },
-            )
-        }
-        composable("forward/edit/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
-            PortForwardEditScreen(forwardId = entry.arguments?.getString("id"), onBack = { nav.popBackStack() }, onSaved = { nav.popBackStack() })
+            ConnectionEditScreen(connectionId = id, onBack = { nav.popBackStack() }, onSaved = { nav.popBackStack() })
         }
         composable("snippets") {
             CommandListScreen(

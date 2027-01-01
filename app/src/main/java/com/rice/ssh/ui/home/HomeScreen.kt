@@ -55,7 +55,6 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.StopCircle
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
@@ -133,7 +132,7 @@ private sealed interface HomeDeleteTarget {
  * Primary dashboard listing terminal sessions, quick connection, saved hosts, and groups.
  *
  * Provides a quick-connect field for `user@host:port`, grouped and ungrouped host cards with
- * per-item actions (connect, edit, duplicate, group, port forwards, delete), session rows
+ * per-item actions (connect, edit, duplicate, group, delete), session rows
  * with disconnect/reconnect/remove actions, folder creation and rename, and navigation to
  * identities, keys, known hosts, scripts, and settings.
  */
@@ -147,7 +146,6 @@ fun HomeScreen(
     onNewConnection: () -> Unit,
     onEditConnection: (String) -> Unit,
     onSaveDiscoveredHost: (DiscoveredSshHost) -> Unit,
-    onOpenPortForwards: (String) -> Unit,
     onOpenTerminal: (connectionId: String) -> Unit,
     onQuickConnect: (ParsedConnectionUri) -> Unit,
     onOpenSession: (sessionKey: String) -> Unit,
@@ -578,7 +576,6 @@ fun HomeScreen(
                                         lanActiveIds = lanMatchedIds,
                                         onConnect = { onOpenTerminal(it.id) },
                                         onEdit = { onEditConnection(it.id) },
-                                        onForwards = { onOpenPortForwards(it.id) },
                                         onDuplicate = { vm.duplicateConnection(it.id) },
                                         onDelete = { deleteTarget = HomeDeleteTarget.Conn(it) },
                                         onReorder = { vm.reorderConnections(it) },
@@ -612,7 +609,6 @@ fun HomeScreen(
                                         lanActiveIds = lanMatchedIds,
                                         onConnect = { onOpenTerminal(it.id) },
                                         onEdit = { onEditConnection(it.id) },
-                                        onForwards = { onOpenPortForwards(it.id) },
                                         onDuplicate = { vm.duplicateConnection(it.id) },
                                         onDelete = { deleteTarget = HomeDeleteTarget.Conn(it) },
                                         onReorder = { vm.reorderConnections(it) },
@@ -629,7 +625,6 @@ fun HomeScreen(
                                     lanActiveIds = lanMatchedIds,
                                     onConnect = { onOpenTerminal(it.id) },
                                     onEdit = { onEditConnection(it.id) },
-                                    onForwards = { onOpenPortForwards(it.id) },
                                     onDuplicate = { vm.duplicateConnection(it.id) },
                                     onDelete = { deleteTarget = HomeDeleteTarget.Conn(it) },
                                     onReorder = { vm.reorderConnections(it) },
@@ -860,7 +855,6 @@ private fun HostGroupCard(
     lanActiveIds: Set<String>,
     onConnect: (Connection) -> Unit,
     onEdit: (Connection) -> Unit,
-    onForwards: (Connection) -> Unit,
     onDuplicate: (Connection) -> Unit,
     onDelete: (Connection) -> Unit,
     onReorder: (List<String>) -> Unit,
@@ -909,7 +903,6 @@ private fun HostGroupCard(
                         lanActive = conn.id in lanActiveIds,
                         onClick = { onConnect(conn) },
                         onEdit = { onEdit(conn) },
-                        onForwards = { onForwards(conn) },
                         onDuplicate = { onDuplicate(conn) },
                         onDelete = { onDelete(conn) },
                         dragModifier = Modifier.longPressDraggableHandle(
@@ -940,7 +933,6 @@ private fun ConnectionRow(
     lanActive: Boolean,
     onClick: () -> Unit,
     onEdit: () -> Unit,
-    onForwards: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
     dragModifier: Modifier = Modifier,
@@ -1010,9 +1002,6 @@ private fun ConnectionRow(
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text(stringResource(R.string.common_edit)) }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menu = false; onEdit() })
-                if (conn.type != ConnectionType.LOCAL) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.home_port_forwards)) }, leadingIcon = { Icon(Icons.Default.SwapHoriz, null) }, onClick = { menu = false; onForwards() })
-                }
                 DropdownMenuItem(text = { Text(stringResource(R.string.common_copy)) }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) }, onClick = { menu = false; onDuplicate() })
                 DropdownMenuItem(text = { Text(stringResource(R.string.common_delete)) }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { menu = false; onDelete() })
             }

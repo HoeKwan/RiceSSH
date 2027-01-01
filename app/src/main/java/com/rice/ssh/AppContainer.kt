@@ -53,7 +53,7 @@ class AppContainer(val context: Context) {
     /** Repository for reusable command scripts. */
     val snippetRepo = SnippetRepository(database)
     /** Repository for port-forward rules attached to connections. */
-    val portForwardRepo = PortForwardRepository(database, context)
+    val portForwardRepo = PortForwardRepository(database)
     /** Repository for trusted host-key records. */
     val hostKeyRepo = HostKeyRepository(database)
     /** WebDAV synchronisation coordinator shared across UI and background work. */
