@@ -91,7 +91,7 @@
     <string name="conn_section_automation_subtitle">Startup scripts, command menu, and terminal behavior</string>
     <string name="conn_identity_hint">Leave empty to ask when connecting</string>
     <string name="conn_via_hint">Connect via another host (Bastion/Jump Host)</string>
-    <string name="conn_port_forwarding_desc">Enabled rules will be activated on connect</string>
+    <string name="conn_port_forwarding_desc">Forwarding rules take effect automatically on connect</string>
     <string name="conn_port_forwarding_empty">No port forwarding rules</string>
     <string name="conn_port_forwarding_subtitle">Local, remote, and dynamic SOCKS5 tunnels</string>
     <string name="conn_add_rule">Add Rule</string>
