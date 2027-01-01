@@ -8,7 +8,6 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.widget.Toast
-import com.rice.ssh.AppContainer
 import com.rice.ssh.R
 import com.rice.ssh.RiceApp
 import com.rice.ssh.data.Connection
@@ -25,7 +24,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -35,9 +33,10 @@ import kotlinx.coroutines.launch
 /**
  * Quick Settings control-center tile for one selected saved connection.
  *
- * Tapping the tile opens [QuickTileHostActivity] as an expanded control panel where the user can
- * connect or disconnect the selected host and switch to another saved host. Long-pressing the tile
- * opens the app through the preferences intent filter on the main activity.
+ * Tapping the tile toggles a background session for the selected host: it starts a headless
+ * connection when idle and disconnects running sessions for that host when active. Tapping while
+ * no host is selected, or long-pressing the tile to open its preferences, launches
+ * [QuickTileHostActivity] to choose another saved host.
  */
 class RiceTileService : TileService() {
 
@@ -50,10 +49,21 @@ class RiceTileService : TileService() {
     private val container get() = (application as RiceApp).container
 
     /** Starts observing the selected host and session states while the shade is visible. */
+    @OptIn(ExperimentalCoroutinesApi::class)
     override fun onStartListening() {
         super.onStartListening()
         listenJob?.cancel()
-        val sessionStates = sessionStatesFlow(container)
+        val sessionStates = container.sessionManager.sessions.flatMapLatest { sessions ->
+            if (sessions.isEmpty()) {
+                flowOf(emptyList())
+            } else {
+                combine(sessions.map { it.state }) { states ->
+                    sessions.mapIndexed { index, session ->
+                        session.connection.id to states[index].first
+                    }
+                }
+            }
+        }
         listenJob = serviceScope.launch {
             combine(
                 container.prefs.quickTileConnectionId,
@@ -82,16 +92,32 @@ class RiceTileService : TileService() {
         super.onDestroy()
     }
 
-    /** Handles a tile tap by opening the expanded control panel. */
+    /** Handles a tile tap by opening the host picker or toggling the selected host session. */
     override fun onClick() {
         super.onClick()
         serviceScope.launch {
-            if (isLocked) {
-                val selectedId = container.prefs.quickTileConnectionId.first()
-                val connection = container.connectionRepo.get(selectedId)
-                if (connection != null) toggleSession(this@RiceTileService, connection)
-            } else {
-                openControlPanel()
+            val selectedId = container.prefs.quickTileConnectionId.first()
+            val connection = container.connectionRepo.get(selectedId)
+            if (connection == null) {
+                openHostPicker()
+                return@launch
+            }
+            val sessions = container.sessionManager.sessions.value.filter { it.connection.id == connection.id }
+            val running = sessions.filter { it.isRunning }
+            if (running.isNotEmpty()) {
+                running.forEach { container.sessionManager.disconnect(it.sessionKey) }
+                return@launch
+            }
+            sessions.filterNot { it.isRunning }.forEach { container.sessionManager.remove(it.sessionKey) }
+            try {
+                val session = container.sessionManager.start(connection, 80, 24, BackgroundPrompter())
+                session.backgrounded = true
+            } catch (e: Throwable) {
+                Toast.makeText(
+                    this@RiceTileService,
+                    e.message ?: getString(R.string.tile_connect_failed),
+                    Toast.LENGTH_SHORT,
+                ).show()
             }
         }
     }
@@ -132,8 +158,8 @@ class RiceTileService : TileService() {
         tile.updateTile()
     }
 
-    /** Launches the control panel activity above the collapsed control center. */
-    private fun openControlPanel() {
+    /** Launches the host picker activity above the collapsed control center. */
+    private fun openHostPicker() {
         val intent = Intent(this, QuickTileHostActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
@@ -184,55 +210,13 @@ class RiceTileService : TileService() {
         override fun onProgress(message: String) {}
     }
 
-    /** Static helpers for refreshing the tile and controlling background sessions. */
+    /** Static helper for notifying the system that the tile should refresh when visible. */
     companion object {
         /** Requests a listening refresh for the RiceSSH tile. */
         fun requestUpdate(context: Context) {
             try {
                 TileService.requestListeningState(context, ComponentName(context, RiceTileService::class.java))
             } catch (_: Throwable) {
-            }
-        }
-
-        /** Observes every session's connection ID and state for tile and panel rendering. */
-        @OptIn(ExperimentalCoroutinesApi::class)
-        fun sessionStatesFlow(container: AppContainer): Flow<List<Pair<String, SessionState>>> =
-            container.sessionManager.sessions.flatMapLatest { sessions ->
-                if (sessions.isEmpty()) {
-                    flowOf(emptyList())
-                } else {
-                    combine(sessions.map { it.state }) { states ->
-                        sessions.mapIndexed { index, session ->
-                            session.connection.id to states[index].first
-                        }
-                    }
-                }
-            }
-
-        /**
-         * Toggles background sessions for [connection].
-         *
-         * Running sessions are disconnected; otherwise stale finished sessions are removed and a
-         * new headless SSH session is started using saved credentials.
-         */
-        suspend fun toggleSession(context: Context, connection: Connection) {
-            val container = (context.applicationContext as RiceApp).container
-            val sessions = container.sessionManager.sessions.value.filter { it.connection.id == connection.id }
-            val running = sessions.filter { it.isRunning }
-            if (running.isNotEmpty()) {
-                running.forEach { container.sessionManager.disconnect(it.sessionKey) }
-                return
-            }
-            sessions.filterNot { it.isRunning }.forEach { container.sessionManager.remove(it.sessionKey) }
-            try {
-                val session = container.sessionManager.start(connection, 80, 24, BackgroundPrompter())
-                session.backgrounded = true
-            } catch (e: Throwable) {
-                Toast.makeText(
-                    context,
-                    e.message ?: context.getString(R.string.tile_connect_failed),
-                    Toast.LENGTH_SHORT,
-                ).show()
             }
         }
     }

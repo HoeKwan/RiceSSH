@@ -571,7 +571,4 @@
     <string name="tile_connect_failed">Connection failed</string>
     <string name="tile_pick_title">Control center host</string>
     <string name="tile_pick_empty">No saved hosts</string>
-    <string name="tile_change_host">Switch host</string>
-    <string name="tile_action_connect">Connect</string>
-    <string name="tile_action_disconnect">Disconnect</string>
 </resources>
