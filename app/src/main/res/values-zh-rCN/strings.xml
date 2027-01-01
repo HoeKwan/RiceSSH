@@ -267,7 +267,7 @@
     <string name="settings_utf8">UTF-8 字符集</string>
     <string name="settings_utf8_desc">使用 UTF-8 编码处理终端输入输出</string>
     <string name="settings_terminal_type">终端类型</string>
-    <string name="settings_bell">终端响声</string>
+    <string name="settings_bell">终端声音</string>
     <string name="settings_bell_vibrate">设备震动</string>
     <string name="settings_bell_tone">设备响铃</string>
     <string name="settings_keyboard_position">按键栏位置</string>

@@ -32,9 +32,9 @@ object KeyBarKeys {
 
 
     /** Default key IDs for the first key-bar row. */
-    const val DEFAULT_ROW1 = "esc,slash,pipe,home,up,end,pgup"
+    const val DEFAULT_ROW1 = "esc,dash,slash,pipe,home,up,end,pgup"
     /** Default key IDs for the second key-bar row. */
-    const val DEFAULT_ROW2 = "tab,ctrl,alt,left,down,right,pgdn"
+    const val DEFAULT_ROW2 = "tab,ctrl,alt,colon,left,down,right,pgdn"
 
     /** All keys selectable in the key-bar editor, in display order. */
     val ALL: List<KeyBarKey> = listOf(
