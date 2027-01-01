@@ -154,6 +154,9 @@ class ConnectionEditViewModel(
         private set
     /** Rule identifiers loaded from storage, used to remove deleted rules on save. */
     private var originalForwardIds: Set<String> = emptySet()
+    /** Port-forward rules owned by other connections, used for local-port uniqueness checks. */
+    var otherForwards by mutableStateOf<List<PortForward>>(emptyList())
+        private set
 
     /** Loads reference data and an existing connection once. */
     fun load() {
@@ -165,6 +168,8 @@ class ConnectionEditViewModel(
             commandEntries = CommandCatalog.allEntries(container.snippetRepo.all())
             groups = container.connectionRepo.allGroups()
             allConnections = container.connectionRepo.all()
+            val allRules = container.portForwardRepo.all()
+            otherForwards = allRules.filter { it.connectionId != connectionDraftId }
             if (connectionId != null) {
                 val conn = container.connectionRepo.get(connectionId)
                 if (conn != null) {
@@ -180,7 +185,7 @@ class ConnectionEditViewModel(
                     selectedGroups = container.connectionRepo.groupIdsFor(conn.id).toSet()
                     snippetCategories = conn.snippetCategories
                 }
-                val rules = container.portForwardRepo.all().filter { it.connectionId == connectionId }
+                val rules = allRules.filter { it.connectionId == connectionId }
                 val draftIds = forwardRules.map { it.id }.toSet()
                 forwardRules = rules.filterNot { it.id in draftIds } + forwardRules
                 originalForwardIds = rules.map { it.id }.toSet()
@@ -234,6 +239,19 @@ class ConnectionEditViewModel(
             if (parsedPort == null || parsedPort !in 1..65535) { error = container.context.getString(R.string.conn_port_range); return }
         }
         if (viaId != null && viaId == connectionId) { error = container.context.getString(R.string.conn_via_self); return }
+        val occupiedLocalPorts = otherForwards
+            .filter { it.mode != ForwardMode.REMOTE }
+            .map { it.localPort }
+            .toSet()
+        val seenLocalPorts = mutableSetOf<Int>()
+        for (rule in forwardRules) {
+            if (rule.mode == ForwardMode.REMOTE) continue
+            val conflict = rule.localPort in occupiedLocalPorts || !seenLocalPorts.add(rule.localPort)
+            if (conflict) {
+                error = container.context.getString(R.string.pf_local_port_duplicate, rule.localPort)
+                return
+            }
+        }
         val conn = Connection(
             id = connectionDraftId,
             nickname = nickname.trim(),
@@ -644,6 +662,7 @@ fun ConnectionEditScreen(
     if (forwardEditorOpen) {
         PortForwardEditorDialog(
             initial = editingForward,
+            existingForwards = vm.forwardRules + vm.otherForwards,
             onDismiss = {
                 forwardEditorOpen = false
                 editingForward = null
@@ -746,6 +765,7 @@ private fun PortForwardRuleRow(
 @Composable
 private fun PortForwardEditorDialog(
     initial: PortForward?,
+    existingForwards: List<PortForward>,
     onDismiss: () -> Unit,
     onConfirm: (PortForward) -> Unit,
 ) {
@@ -782,6 +802,12 @@ private fun PortForwardEditorDialog(
         }
         if (validationError != null) {
             formError = context.getString(validationError)
+            return
+        }
+        if (mode != ForwardMode.REMOTE && lp != null && existingForwards.any {
+                it.id != initial?.id && it.mode != ForwardMode.REMOTE && it.localPort == lp
+            }) {
+            formError = context.getString(R.string.pf_local_port_duplicate, lp)
             return
         }
         onConfirm(
