@@ -5,7 +5,6 @@ import com.rice.ssh.R
 import com.rice.ssh.ui.common.sshKeyDisplayName
 import com.rice.ssh.ui.common.sshKeySummary
 
-import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -65,9 +64,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -83,29 +79,26 @@ import com.rice.ssh.AppContainer
 import com.rice.ssh.data.Identity
 import com.rice.ssh.data.SshKey
 import com.rice.ssh.data.SecretEdit
-import com.rice.ssh.ssh.SshKeyTools
 import com.rice.ssh.ui.common.ConfirmDialog
 import com.rice.ssh.ui.common.RequiredLabel
 import com.rice.ssh.ui.common.RiceCard
 import com.rice.ssh.ui.common.RiceTopBar
 import com.rice.ssh.ui.common.TonalIcon
 import com.rice.ssh.ui.common.containerViewModel
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /** Authentication method selectable for an identity. */
 private enum class AuthMode { PASSWORD, KEY }
 
 /**
- * List and key-export operations for saved identities.
+ * List and delete operations for saved identities.
  *
- * Supports deleting identities and resolving public or private key material either from a
- * managed SSH key referenced by ID or from legacy inline identity storage.
+ * Identities are edited through the modal form and can only be removed from the list menu;
+ * key material is managed on the dedicated keys screen rather than exported from identities.
  */
 class IdentitiesViewModel(private val container: AppContainer) : ViewModel() {
     /** All saved identities. */
@@ -115,32 +108,6 @@ class IdentitiesViewModel(private val container: AppContainer) : ViewModel() {
     /** Deletes the identity with [id]. */
     fun delete(id: String) {
         viewModelScope.launch { container.identityRepo.delete(id) }
-    }
-
-    /** Resolves the OpenSSH public key line for [identity], returning null when unavailable. */
-    fun publicKey(identity: Identity, onResult: (String?) -> Unit) {
-        viewModelScope.launch {
-            val managed = container.sshKeyRepo.get(identity.sshKeyId)
-            if (managed != null) {
-                onResult(managed.publicKey.takeIf { it.isNotBlank() })
-                return@launch
-            }
-            val key = container.identityRepo.privateKeyOf(identity)
-            if (key == null) {
-                onResult(null)
-                return@launch
-            }
-            val pass = container.identityRepo.keyPassphraseOf(identity)
-            onResult(withContext(Dispatchers.Default) { SshKeyTools.publicKeyOf(key, pass) })
-        }
-    }
-
-    /** Resolves decrypted private key text for [identity], returning null when unavailable. */
-    fun privateKey(identity: Identity, onResult: (String?) -> Unit) {
-        viewModelScope.launch {
-            val managed = container.sshKeyRepo.get(identity.sshKeyId)
-            onResult(if (managed != null) container.sshKeyRepo.privateKeyOf(managed) else container.identityRepo.privateKeyOf(identity))
-        }
     }
 }
 
@@ -246,7 +213,7 @@ private class IdentityFormViewModel(
 }
 
 /**
- * Lists authentication identities with create, edit, delete, and key copy actions.
+ * Lists authentication identities with create, edit, and delete actions.
  *
  * Each identity stores a name, username, and either a password or a managed SSH key. The
  * edit dialog hides key options in password mode and uses the term key rather than private
@@ -256,8 +223,6 @@ private class IdentityFormViewModel(
 fun IdentitiesScreen(onBack: () -> Unit) {
     val vm = containerViewModel { IdentitiesViewModel(it) }
     val identities by vm.identities.collectAsState()
-    val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
     var deleteTarget by remember { mutableStateOf<Identity?>(null) }
 
     var showDialog by remember { mutableStateOf(false) }
@@ -336,7 +301,6 @@ fun IdentitiesScreen(onBack: () -> Unit) {
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 val parts = mutableListOf<String>()
-                                if (identity.username.isNotBlank()) parts.add(identity.username)
                                 if (identity.hasPassword) parts.add(stringResource(R.string.identity_password))
                                 if (identity.hasPrivateKey) parts.add(stringResource(R.string.identity_key))
                                 Text(
@@ -353,38 +317,6 @@ fun IdentitiesScreen(onBack: () -> Unit) {
                                 }
                                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                     DropdownMenuItem(text = { Text(stringResource(R.string.common_edit)) }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menu = false; openEdit(identity.id) })
-                                    if (identity.hasPrivateKey) {
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.identity_export_public)) },
-                                            leadingIcon = { Icon(Icons.Default.Lock, null) },
-                                            onClick = {
-                                                menu = false
-                                                vm.publicKey(identity) { pub ->
-                                                    if (pub == null) {
-                                                        Toast.makeText(context, context.getString(R.string.identity_no_key), Toast.LENGTH_SHORT).show()
-                                                    } else {
-                                                        clipboard.setText(AnnotatedString(pub))
-                                                        Toast.makeText(context, context.getString(R.string.identity_public_copied), Toast.LENGTH_SHORT).show()
-                                                    }
-                                                }
-                                            },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.identity_export_private)) },
-                                            leadingIcon = { Icon(Icons.Default.Key, null) },
-                                            onClick = {
-                                                menu = false
-                                                vm.privateKey(identity) { prv ->
-                                                    if (prv == null) {
-                                                        Toast.makeText(context, context.getString(R.string.identity_no_private), Toast.LENGTH_SHORT).show()
-                                                    } else {
-                                                        clipboard.setText(AnnotatedString(prv))
-                                                        Toast.makeText(context, context.getString(R.string.identity_private_copied), Toast.LENGTH_SHORT).show()
-                                                    }
-                                                }
-                                            },
-                                        )
-                                    }
                                     DropdownMenuItem(text = { Text(stringResource(R.string.common_delete)) }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { menu = false; deleteTarget = identity })
                                 }
                             }
@@ -593,15 +525,6 @@ private fun IdentityDialog(
                                     }
                                 }
                             }
-                        }
-                        if (selectedKey != null && selectedKey.fingerprint.isNotBlank()) {
-                            Text(
-                                stringResource(R.string.identity_fingerprint, selectedKey.fingerprint),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                         }
                     }
 

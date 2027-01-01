@@ -319,8 +319,7 @@ fun SshKeysScreen(onBack: () -> Unit) {
                                         style = MaterialTheme.typography.bodySmall,
                                         fontFamily = FontFamily.Monospace,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        softWrap = true,
                                     )
                                 }
                             }

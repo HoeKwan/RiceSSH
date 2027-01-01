@@ -356,12 +356,7 @@
     <string name="identity_key">密钥</string>
     <string name="identity_no_credentials">无凭据</string>
     <string name="identity_menu">身份菜单</string>
-    <string name="identity_export_public">导出公钥</string>
-    <string name="identity_no_key">该身份没有密钥</string>
     <string name="identity_public_copied">公钥已复制到剪贴板</string>
-    <string name="identity_export_private">导出私钥</string>
-    <string name="identity_no_private">该身份没有私钥</string>
-    <string name="identity_private_copied">私钥已复制到剪贴板</string>
     <string name="identity_delete">删除身份</string>
     <string name="identity_delete_confirm">确定要删除身份“%1$s”吗？使用该身份的主机将不再包含凭据。</string>
     <string name="identity_add">添加身份</string>
@@ -373,7 +368,6 @@
     <string name="identity_password_optional">密码（可选）</string>
     <string name="identity_no_key_selected">未选择密钥</string>
     <string name="identity_select_ssh_key">选择 SSH 密钥</string>
-    <string name="identity_fingerprint">指纹：%1$s</string>
     <string name="keys_title">密钥</string>
     <string name="keys_add">添加密钥</string>
     <string name="keys_increase">增加密钥</string>
