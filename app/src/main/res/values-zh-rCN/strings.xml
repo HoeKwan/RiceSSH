@@ -152,10 +152,12 @@
     <string name="sn_delete">删除快捷指令</string>
     <string name="sn_delete_confirm">确定要删除“%1$s”吗？</string>
     <string name="sn_info">快捷指令信息</string>
+    <string name="sn_info_subtitle">名称、描述与分类</string>
     <string name="sn_name_hint">例如：查看磁盘占用</string>
     <string name="sn_description">描述</string>
     <string name="sn_description_hint">可选，最多 100 个字符，简短说明用途</string>
     <string name="sn_content">快捷指令内容</string>
+    <string name="sn_content_subtitle">在终端会话中执行的命令</string>
     <string name="sn_content_hint">输入要执行的命令</string>
     <string name="sn_delete_single_confirm">确定要删除这个快捷指令吗？</string>
         <string name="cmd_search_hint">搜索快捷指令</string>
@@ -319,11 +321,13 @@
     <string name="webdav_test_connection">测试连接</string>
     <string name="webdav_remote_status">查看远端状态</string>
     <string name="webdav_server">服务器</string>
+    <string name="webdav_server_subtitle">WebDAV 地址与凭据</string>
     <string name="webdav_server_url">服务器地址</string>
     <string name="webdav_remote_dir">远端目录</string>
     <string name="webdav_passphrase">同步加密口令</string>
     <string name="webdav_passphrase_desc">用于加密同步数据，请妥善保管且不要遗忘</string>
     <string name="webdav_options">同步选项</string>
+    <string name="webdav_options_subtitle">自动同步与包含的数据</string>
     <string name="webdav_auto_sync">自动同步</string>
     <string name="webdav_auto_sync_desc">在应用启动时自动与远端双向同步</string>
     <string name="webdav_include_identities">包含身份与密钥</string>

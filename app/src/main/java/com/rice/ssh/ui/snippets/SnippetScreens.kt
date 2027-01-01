@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LaptopMac
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
@@ -77,8 +79,8 @@ import com.rice.ssh.data.MAX_COMMAND_DESCRIPTION_LENGTH
 import com.rice.ssh.data.Snippet
 import com.rice.ssh.data.UNCATEGORIZED_COMMAND_CATEGORY_ID
 import com.rice.ssh.ui.common.ConfirmDialog
+import com.rice.ssh.ui.common.EditorSectionCard
 import com.rice.ssh.ui.common.EmptyState
-import com.rice.ssh.ui.common.FormSection
 import com.rice.ssh.ui.common.RiceCard
 import com.rice.ssh.ui.common.RiceDialog
 import com.rice.ssh.ui.common.RiceTopBar
@@ -579,6 +581,7 @@ fun CommandEditScreen(
     val categoryOptions = remember(vm.customCategories) {
         listOf(CommandCatalog.uncategorizedCategory) + CommandCatalog.combinedCategories(vm.customCategories)
     }
+    val fieldShape = MaterialTheme.shapes.small
 
     Scaffold(
         topBar = {
@@ -586,11 +589,9 @@ fun CommandEditScreen(
                 title = stringResource(if (vm.isNew) R.string.sn_new else R.string.sn_edit),
                 onBack = onBack,
                 actions = {
-                    TextButton(
-                        onClick = { vm.save() },
-                        enabled = vm.content.isNotBlank(),
-                        modifier = Modifier.padding(end = 4.dp),
-                    ) { Text(stringResource(R.string.common_save)) }
+                    IconButton(onClick = { vm.save() }, enabled = vm.content.isNotBlank()) {
+                        Icon(Icons.Default.Check, contentDescription = stringResource(R.string.common_save))
+                    }
                     if (!vm.isNew) {
                         IconButton(onClick = { confirmDelete = true }) {
                             Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.common_delete), tint = MaterialTheme.colorScheme.error)
@@ -601,15 +602,28 @@ fun CommandEditScreen(
         },
     ) { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            FormSection(stringResource(R.string.sn_info)) {
-                TextInput(stringResource(R.string.common_name), vm.name, { vm.name = it }, hint = stringResource(R.string.sn_name_hint))
+            EditorSectionCard(
+                title = stringResource(R.string.sn_info),
+                subtitle = stringResource(R.string.sn_info_subtitle),
+                icon = Icons.Default.Description,
+            ) {
+                TextInput(
+                    label = stringResource(R.string.common_name),
+                    value = vm.name,
+                    onValueChange = { vm.name = it },
+                    hint = stringResource(R.string.sn_name_hint),
+                    shape = fieldShape,
+                )
                 TextInput(
                     label = stringResource(R.string.sn_description),
                     value = vm.description,
                     onValueChange = { vm.description = it.take(MAX_COMMAND_DESCRIPTION_LENGTH) },
                     hint = stringResource(R.string.sn_description_hint),
+                    shape = fieldShape,
                 )
                 Box {
                     SelectField(
@@ -617,6 +631,8 @@ fun CommandEditScreen(
                         value = CommandCatalog.categoryName(vm.categoryId, chinese, vm.customCategories),
                         placeholder = CommandCatalog.categoryName(UNCATEGORIZED_COMMAND_CATEGORY_ID, chinese, vm.customCategories),
                         onClick = { categoryMenu = true },
+                        shape = fieldShape,
+                        trailingIcon = Icons.Default.KeyboardArrowDown,
                     )
                     DropdownMenu(expanded = categoryMenu, onDismissRequest = { categoryMenu = false }) {
                         categoryOptions.forEach { category ->
@@ -628,7 +644,11 @@ fun CommandEditScreen(
                     }
                 }
             }
-            FormSection(stringResource(R.string.sn_content)) {
+            EditorSectionCard(
+                title = stringResource(R.string.sn_content),
+                subtitle = stringResource(R.string.sn_content_subtitle),
+                icon = Icons.Default.Terminal,
+            ) {
                 TextInput(
                     label = stringResource(R.string.sn_content),
                     value = vm.content,
@@ -638,6 +658,7 @@ fun CommandEditScreen(
                     minLines = 8,
                     maxLines = 16,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                    shape = fieldShape,
                 )
             }
         }

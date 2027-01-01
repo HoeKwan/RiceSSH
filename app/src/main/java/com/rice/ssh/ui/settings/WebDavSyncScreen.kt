@@ -1,5 +1,6 @@
 package com.rice.ssh.ui.settings
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,7 +45,7 @@ import androidx.lifecycle.viewModelScope
 import com.rice.ssh.AppContainer
 import com.rice.ssh.R
 import com.rice.ssh.data.sync.RemoteStatus
-import com.rice.ssh.ui.common.FormSection
+import com.rice.ssh.ui.common.EditorSectionCard
 import com.rice.ssh.ui.common.InfoRow
 import com.rice.ssh.ui.common.RiceDialog
 import com.rice.ssh.ui.common.RiceTopBar
@@ -212,6 +213,7 @@ fun WebDavSyncScreen(onBack: () -> Unit) {
 
     ToastEffect(vm.error) { vm.error = null }
     ToastEffect(vm.status) { vm.status = null }
+    val fieldShape = MaterialTheme.shapes.small
 
     Scaffold(
         topBar = {
@@ -256,23 +258,57 @@ fun WebDavSyncScreen(onBack: () -> Unit) {
         },
     ) { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            FormSection(stringResource(R.string.webdav_server)) {
-                TextInput(stringResource(R.string.webdav_server_url), vm.url, { vm.updateUrl(it) }, hint = "https://example.com/dav/")
-                TextInput(stringResource(R.string.common_username), vm.username, { vm.updateUsername(it) })
-                TextInput(stringResource(R.string.common_password), vm.password, { vm.updatePassword(it) }, password = true)
-                TextInput(stringResource(R.string.webdav_remote_dir), vm.remoteDir, { vm.updateRemoteDir(it) }, hint = "/RiceSSH")
+            EditorSectionCard(
+                title = stringResource(R.string.webdav_server),
+                subtitle = stringResource(R.string.webdav_server_subtitle),
+                icon = Icons.Default.Cloud,
+            ) {
                 TextInput(
-                    stringResource(R.string.webdav_passphrase),
-                    vm.passphrase,
-                    { vm.updatePassphrase(it) },
+                    label = stringResource(R.string.webdav_server_url),
+                    value = vm.url,
+                    onValueChange = { vm.updateUrl(it) },
+                    hint = "https://example.com/dav/",
+                    shape = fieldShape,
+                )
+                TextInput(
+                    label = stringResource(R.string.common_username),
+                    value = vm.username,
+                    onValueChange = { vm.updateUsername(it) },
+                    shape = fieldShape,
+                )
+                TextInput(
+                    label = stringResource(R.string.common_password),
+                    value = vm.password,
+                    onValueChange = { vm.updatePassword(it) },
+                    password = true,
+                    shape = fieldShape,
+                )
+                TextInput(
+                    label = stringResource(R.string.webdav_remote_dir),
+                    value = vm.remoteDir,
+                    onValueChange = { vm.updateRemoteDir(it) },
+                    hint = "/RiceSSH",
+                    shape = fieldShape,
+                )
+                TextInput(
+                    label = stringResource(R.string.webdav_passphrase),
+                    value = vm.passphrase,
+                    onValueChange = { vm.updatePassphrase(it) },
                     password = true,
                     hint = stringResource(R.string.webdav_passphrase_desc),
+                    shape = fieldShape,
                 )
             }
 
-            FormSection(stringResource(R.string.webdav_options)) {
+            EditorSectionCard(
+                title = stringResource(R.string.webdav_options),
+                subtitle = stringResource(R.string.webdav_options_subtitle),
+                icon = Icons.Default.Refresh,
+            ) {
                 SyncSwitchRow(stringResource(R.string.webdav_auto_sync), stringResource(R.string.webdav_auto_sync_desc), vm.enabled) { vm.updateEnabled(it) }
                 SyncSwitchRow(stringResource(R.string.webdav_include_identities), stringResource(R.string.webdav_include_identities_desc), vm.includeIdentities) { vm.updateIncludeIdentities(it) }
             }

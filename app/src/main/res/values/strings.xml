@@ -152,10 +152,12 @@
     <string name="sn_delete">Delete quick command</string>
     <string name="sn_delete_confirm">Delete “%1$s”?</string>
     <string name="sn_info">Quick command details</string>
+    <string name="sn_info_subtitle">Name, description, and category</string>
     <string name="sn_name_hint">e.g. Disk usage</string>
     <string name="sn_description">Description</string>
     <string name="sn_description_hint">Optional, up to 100 characters, briefly describe what it does</string>
     <string name="sn_content">Quick command content</string>
+    <string name="sn_content_subtitle">Commands executed in the terminal session</string>
     <string name="sn_content_hint">Enter the command to run</string>
     <string name="sn_delete_single_confirm">Delete this quick command?</string>
         <string name="cmd_search_hint">Search quick commands</string>
@@ -319,11 +321,13 @@
     <string name="webdav_test_connection">Test connection</string>
     <string name="webdav_remote_status">View remote status</string>
     <string name="webdav_server">Server</string>
+    <string name="webdav_server_subtitle">WebDAV endpoint and credentials</string>
     <string name="webdav_server_url">Server URL</string>
     <string name="webdav_remote_dir">Remote directory</string>
     <string name="webdav_passphrase">Sync encryption passphrase</string>
     <string name="webdav_passphrase_desc">Used to encrypt synced data. Keep it safe and do not forget it.</string>
     <string name="webdav_options">Sync options</string>
+    <string name="webdav_options_subtitle">Automatic synchronization and included data</string>
     <string name="webdav_auto_sync">Auto sync</string>
     <string name="webdav_auto_sync_desc">Sync both ways with the remote at app startup</string>
     <string name="webdav_include_identities">Include identities and keys</string>
