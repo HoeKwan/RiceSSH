@@ -370,7 +370,7 @@ private fun RiceNavHost(
         }
         composable("connection/edit/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
             val id = entry.arguments?.getString("id")
-            ConnectionEditScreen(connectionId = id, onBack = { nav.popBackStack() }, onSaved = { nav.popBackStack() })
+            ConnectionEditScreen(connectionId = id, onBack = { nav.popBackStack() }, onSaved = { nav.popBackStack() }, onOpenPortForwards = { nav.navigate("connection/forwards/$id") })
         }
                 composable(
             "forward/new/{connId}",

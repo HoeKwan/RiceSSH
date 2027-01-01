@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -313,6 +314,7 @@ fun TextInput(
     minLines: Int = 1,
     maxLines: Int = if (singleLine) 1 else 6,
     textStyle: TextStyle? = null,
+    shape: Shape = MaterialTheme.shapes.extraSmall,
 ) {
     OutlinedTextField(
         value = value,
@@ -325,7 +327,7 @@ fun TextInput(
         maxLines = maxLines,
         enabled = enabled,
         readOnly = readOnly,
-        shape = MaterialTheme.shapes.extraSmall,
+        shape = shape,
         textStyle = textStyle ?: LocalTextStyle.current,
         visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else keyboardType),
@@ -340,6 +342,8 @@ fun SelectField(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     placeholder: String? = null,
+    shape: Shape = MaterialTheme.shapes.extraSmall,
+    trailingIcon: ImageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
 ) {
     val placeholderText = placeholder ?: stringResource(R.string.common_select)
     Box(modifier.fillMaxWidth()) {
@@ -351,10 +355,10 @@ fun SelectField(
             label = { Text(label) },
             placeholder = { Text(placeholderText) },
             trailingIcon = {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(20.dp))
+                Icon(trailingIcon, contentDescription = null, modifier = Modifier.size(20.dp))
             },
             modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.extraSmall,
+            shape = shape,
             colors = OutlinedTextFieldDefaults.colors(
                 disabledTextColor = MaterialTheme.colorScheme.onSurface,
                 disabledContainerColor = Color.Transparent,
