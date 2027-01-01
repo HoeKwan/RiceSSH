@@ -569,6 +569,6 @@
     <string name="tile_connected">已连接</string>
     <string name="tile_disconnected">未连接</string>
     <string name="tile_connect_failed">连接失败</string>
-    <string name="tile_pick_title">控制中心主机</string>
+    <string name="tile_pick_title">主机</string>
     <string name="tile_pick_empty">暂无已保存的主机</string>
 </resources>

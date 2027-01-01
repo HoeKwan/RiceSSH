@@ -569,6 +569,6 @@
     <string name="tile_connected">Connected</string>
     <string name="tile_disconnected">Not connected</string>
     <string name="tile_connect_failed">Connection failed</string>
-    <string name="tile_pick_title">Control center host</string>
+    <string name="tile_pick_title">Host</string>
     <string name="tile_pick_empty">No saved hosts</string>
 </resources>
