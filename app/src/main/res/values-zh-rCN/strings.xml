@@ -571,4 +571,7 @@
     <string name="tile_connect_failed">连接失败</string>
     <string name="tile_pick_title">控制中心主机</string>
     <string name="tile_pick_empty">暂无已保存的主机</string>
+    <string name="tile_change_host">更换主机</string>
+    <string name="tile_action_connect">连接</string>
+    <string name="tile_action_disconnect">断开连接</string>
 </resources>
