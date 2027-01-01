@@ -73,6 +73,30 @@
             android:name=".service.SessionActionReceiver"
             android:exported="false" />
 
+        <!-- Quick Settings tile that toggles a background session for the selected host. -->
+        <service
+            android:name=".service.RiceTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_terminal"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Dialog-styled host picker launched by the tile or its tile preferences action. -->
+        <activity
+            android:name=".ui.QuickTileHostActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:theme="@style/Theme.RiceSSH.TileDialog">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+            </intent-filter>
+        </activity>
+
         <!-- Shares staged update APKs from the cache with the system package installer. -->
         <provider
             android:name="androidx.core.content.FileProvider"

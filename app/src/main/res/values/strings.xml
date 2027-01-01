@@ -562,4 +562,13 @@
     <string name="update_download_empty">Downloaded APK is empty</string>
     <string name="update_install_failed">Unable to launch the package installer</string>
     <string name="update_install_permission_failed">Unable to open unknown-app installation settings</string>
+    <string name="tile_label">RiceSSH</string>
+    <string name="tile_no_host">No host selected</string>
+    <string name="tile_tap_to_choose">Tap to choose a host</string>
+    <string name="tile_connecting">Connecting…</string>
+    <string name="tile_connected">Connected</string>
+    <string name="tile_disconnected">Not connected</string>
+    <string name="tile_connect_failed">Connection failed</string>
+    <string name="tile_pick_title">Control center host</string>
+    <string name="tile_pick_empty">No saved hosts</string>
 </resources>

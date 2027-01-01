@@ -200,11 +200,15 @@ class AppPrefs(private val context: Context) {
         val hostSortMode = intPreferencesKey("home:host_sort_mode")
         val disabledCommandCategories = stringSetPreferencesKey("commands:disabled_categories")
         val lanDiscoveryEnabled = booleanPreferencesKey("lan_discovery:enabled")
+        val quickTileConnectionId = stringPreferencesKey("tile:connection_id")
         val settingsModified = longPreferencesKey("sync:settings_modified")
     }
 
     /** Reactive stream of the complete decoded settings snapshot. */
     val settings: Flow<AppSettings> = context.dataStore.data.map { p -> p.toSettings() }
+
+    /** Reactive stream of the connection selected for the Quick Settings control-center tile. */
+    val quickTileConnectionId: Flow<String?> = context.dataStore.data.map { it[Keys.quickTileConnectionId] }
 
     /** Returns the latest settings snapshot, waiting for DataStore to emit once. */
     suspend fun current(): AppSettings = settings.first()
@@ -316,6 +320,16 @@ class AppPrefs(private val context: Context) {
     suspend fun setBlockScreenshots(enabled: Boolean) = edit(settingModified = false) { it[Keys.blockScreenshots] = enabled }
     /** Persists whether terminal input avoids the password input type that triggers secure keyboards. */
     suspend fun setDisableSecureKeyboard(enabled: Boolean) = edit(settingModified = false) { it[Keys.disableSecureKeyboard] = enabled }
+
+    /**
+     * Persists the connection displayed and toggled by the Quick Settings tile.
+     *
+     * This selection is device-local and therefore does not update the sync settings timestamp.
+     * Passing null or a blank ID clears the selection.
+     */
+    suspend fun setQuickTileConnectionId(id: String?) = edit(settingModified = false) {
+        if (id.isNullOrBlank()) it.remove(Keys.quickTileConnectionId) else it[Keys.quickTileConnectionId] = id
+    }
 
     /**
      * Stores a new lock credential atomically and enables the lock.

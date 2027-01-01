@@ -562,4 +562,13 @@
     <string name="update_download_empty">下载的 APK 为空</string>
     <string name="update_install_failed">无法启动安装程序</string>
     <string name="update_install_permission_failed">无法打开“安装未知应用”设置</string>
+    <string name="tile_label">RiceSSH</string>
+    <string name="tile_no_host">未选择主机</string>
+    <string name="tile_tap_to_choose">轻点选择主机</string>
+    <string name="tile_connecting">正在连接…</string>
+    <string name="tile_connected">已连接</string>
+    <string name="tile_disconnected">未连接</string>
+    <string name="tile_connect_failed">连接失败</string>
+    <string name="tile_pick_title">控制中心主机</string>
+    <string name="tile_pick_empty">暂无已保存的主机</string>
 </resources>
