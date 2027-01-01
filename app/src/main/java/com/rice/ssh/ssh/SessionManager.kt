@@ -159,6 +159,7 @@ class SessionManager(private val container: AppContainer) {
 
             override fun onConnected() {
                 session.updateState(SessionState.CONNECTED, null)
+                scope.launch { startForwards(session) }
                 scope.launch {
                     try {
                         container.connectionRepo.incrementCounter(connection.id)
@@ -224,6 +225,37 @@ class SessionManager(private val container: AppContainer) {
             } else null
         } else null
         return SshEndpoint(connection, credentials, via)
+    }
+
+    /**
+     * Starts all saved port-forward rules for [session]'s connection as soon as it connects.
+     *
+     * Running this in the session manager keeps forwards independent of whether a terminal screen
+     * is visible, so background tile sessions and sessions started from the host list activate
+     * their rules immediately. Failures are retained on the session for the terminal UI to report.
+     */
+    private suspend fun startForwards(session: TermSession) {
+        if (!session.isConnected) return
+        val forwards = try {
+            container.portForwardRepo.all()
+        } catch (e: Throwable) {
+            Log.w(TAG, "load forwards: ${e.message}")
+            emptyList()
+        }
+        val failures = mutableListOf<String>()
+        for (f in forwards.filter { it.connectionId == session.connection.id }) {
+            if (!session.activeForwards.containsKey(f.id) && session.isConnected) {
+                try {
+                    session.activeForwards[f.id] = PortForwarder.start(session, f, context)
+                } catch (e: Throwable) {
+                    Log.w("PortForward", "start failed for ${f.name}: ${e.message}", e)
+                    failures.add("${f.name}: ${e.message}")
+                }
+            }
+        }
+        if (failures.isNotEmpty() && session.isConnected) {
+            session.forwardErrors.value = failures
+        }
     }
 
     /** Bridges synchronous JSch host-key callbacks to suspend repository access using blocking IO. */

@@ -139,7 +139,6 @@ import com.rice.ssh.ssh.ConnectPrompter
 import com.rice.ssh.ssh.HostKeyAnswer
 import com.rice.ssh.ssh.HostKeyPrompt
 import com.rice.ssh.ssh.IdentityCredentials
-import com.rice.ssh.ssh.PortForwarder
 import com.rice.ssh.ssh.SecretKind
 import com.rice.ssh.ssh.SecretPrompt
 import com.rice.ssh.ssh.SessionState
@@ -166,7 +165,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 
 /** Process-wide hook that lets the visible terminal intercept hardware volume keys for font sizing. */
 object TerminalVolumeRouter {
@@ -656,24 +654,10 @@ fun TerminalScreen(arg: String, onExit: () -> Unit) {
     }
 
 
-    LaunchedEffect(vm.state, s) {
-        val session = s ?: return@LaunchedEffect
-        if (vm.state == SessionState.CONNECTED) {
-            val failures = mutableListOf<String>()
-            withContext(Dispatchers.IO) {
-                val forwards = try { container.portForwardRepo.all() } catch (_: Throwable) { emptyList() }
-                for (f in forwards.filter { it.connectionId == session.connection.id }) {
-                    if (!session.activeForwards.containsKey(f.id)) {
-                        try {
-                            session.activeForwards[f.id] = PortForwarder.start(session, f, container.context)
-                        } catch (e: Throwable) {
-                            android.util.Log.w("PortForward", "start failed for ${f.name}: ${e.message}", e)
-                            failures.add("${f.name}: ${e.message}")
-                        }
-                    }
-                }
-            }
-            failures.forEach { Toast.makeText(context, context.getString(R.string.term_forward_start_failed, it), Toast.LENGTH_SHORT).show() }
+    val forwardErrors = s?.forwardErrors?.collectAsState()?.value.orEmpty()
+    LaunchedEffect(forwardErrors) {
+        if (forwardErrors.isNotEmpty()) {
+            forwardErrors.forEach { Toast.makeText(context, context.getString(R.string.term_forward_start_failed, it), Toast.LENGTH_SHORT).show() }
         }
     }
 

@@ -76,6 +76,9 @@ class TermSession(
     /** Port forwards started for this session, keyed by forward ID. */
     val activeForwards = java.util.concurrent.ConcurrentHashMap<String, ActiveForward>()
 
+    /** User-visible failures encountered while automatically starting port forwards. */
+    val forwardErrors = MutableStateFlow<List<String>>(emptyList())
+
     /** True while connecting, authenticating, or connected. */
     val isRunning: Boolean get() = _state.value.first == SessionState.CONNECTING ||
         _state.value.first == SessionState.AUTHENTICATING ||
