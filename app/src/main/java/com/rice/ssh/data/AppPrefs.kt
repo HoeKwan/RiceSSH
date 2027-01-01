@@ -46,7 +46,6 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
  * @property emulatorType Terminal TERM value advertised to the remote shell.
  * @property bellMode Terminal bell handling mode.
  * @property popupKeyboardPosition Position of the extra key bar relative to the terminal.
- * @property terminalAutocomplete Whether terminal input autocomplete is enabled.
  * @property moshServerCommand Command used to start `mosh-server` on a remote host.
  * @property agentForwarding Whether SSH agent forwarding is requested for new sessions.
  * @property blockScreenshots Whether the app window blocks screenshots and screen recording.
@@ -95,7 +94,6 @@ data class AppSettings(
     val emulatorType: String = "linux",
     val bellMode: Int = 0,
     val popupKeyboardPosition: Int = 1,
-    val terminalAutocomplete: Boolean = false,
 
     val moshServerCommand: String = "mosh-server new -s -l LANG=en_US.UTF-8",
     val agentForwarding: Boolean = false,
@@ -179,7 +177,6 @@ class AppPrefs(private val context: Context) {
         val emulatorType = stringPreferencesKey("terminal:type")
         val bellMode = intPreferencesKey("terminal:bell_mode")
         val popupKeyboardPosition = intPreferencesKey("terminal:keyboard_position")
-        val terminalAutocomplete = booleanPreferencesKey("terminal:autocomplete")
         val moshServerCommand = stringPreferencesKey("mosh:mosh-server")
         val agentForwarding = booleanPreferencesKey("ssh:agent")
         val blockScreenshots = booleanPreferencesKey("privacy:block_screenshots")
@@ -234,7 +231,6 @@ class AppPrefs(private val context: Context) {
         emulatorType = this[Keys.emulatorType] ?: "linux",
         bellMode = this[Keys.bellMode] ?: 0,
         popupKeyboardPosition = this[Keys.popupKeyboardPosition] ?: 1,
-        terminalAutocomplete = this[Keys.terminalAutocomplete] ?: false,
         moshServerCommand = this[Keys.moshServerCommand] ?: "mosh-server new -s -l LANG=en_US.UTF-8",
         agentForwarding = this[Keys.agentForwarding] ?: false,
         blockScreenshots = this[Keys.blockScreenshots] ?: false,
@@ -312,8 +308,6 @@ class AppPrefs(private val context: Context) {
     suspend fun setBellMode(value: Int) = edit { it[Keys.bellMode] = value }
     /** Persists the auxiliary keyboard popup position. */
     suspend fun setPopupKeyboardPosition(value: Int) = edit { it[Keys.popupKeyboardPosition] = value }
-    /** Persists whether terminal input autocomplete is enabled. */
-    suspend fun setTerminalAutocomplete(value: Boolean) = edit { it[Keys.terminalAutocomplete] = value }
     /** Persists the remote command used to launch mosh-server. */
     suspend fun setMoshServerCommand(value: String) = edit { it[Keys.moshServerCommand] = value }
     /** Persists whether SSH agent forwarding is enabled. */
@@ -452,7 +446,6 @@ class AppPrefs(private val context: Context) {
             values["emulatorType"]?.let { prefs[Keys.emulatorType] = it }
             values["bellMode"]?.toIntOrNull()?.let { prefs[Keys.bellMode] = it }
             values["keyboardPosition"]?.toIntOrNull()?.let { prefs[Keys.popupKeyboardPosition] = it }
-            values["autocomplete"]?.toBooleanStrictOrNull()?.let { prefs[Keys.terminalAutocomplete] = it }
             values["moshCommand"]?.let { prefs[Keys.moshServerCommand] = it }
             values["agentForwarding"]?.toBooleanStrictOrNull()?.let { prefs[Keys.agentForwarding] = it }
             prefs[Keys.settingsModified] = modified

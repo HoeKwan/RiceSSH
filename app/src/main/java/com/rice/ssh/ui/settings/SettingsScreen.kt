@@ -339,8 +339,6 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     fun setBellMode(v: Int) = update { container.prefs.setBellMode(v) }
     /** Persists the extra-key bar position. */
     fun setKeyboardPosition(v: Int) = update { container.prefs.setPopupKeyboardPosition(v) }
-    /** Persists the terminal autocomplete preference. */
-    fun setAutocomplete(v: Boolean) = update { container.prefs.setTerminalAutocomplete(v) }
     /** Persists extra-key haptic feedback. */
     fun setKeyBarHaptic(v: Boolean) = update { container.prefs.setKeyBarHaptic(v) }
     /** Persists whether tapping the terminal toggles key-bar visibility. */
@@ -414,10 +412,6 @@ fun SettingsScreen(
             SettingsSection(stringResource(R.string.settings_section_terminal), Icons.Default.Terminal) {
                 ValueRow(stringResource(R.string.settings_terminal_appearance), stringResource(R.string.settings_terminal_appearance_desc)) { onOpenTerminalAppearance() }
                 RowDivider()
-                SwitchRow(stringResource(R.string.settings_keep_screen_on), s.keepScreenOn, stringResource(R.string.settings_keep_screen_on_desc)) { vm.setKeepScreenOn(it) }
-                RowDivider()
-                SwitchRow(stringResource(R.string.settings_utf8), s.utf8, stringResource(R.string.settings_utf8_desc)) { vm.setUtf8(it) }
-                RowDivider()
                 SelectorRow(stringResource(R.string.settings_terminal_type), listOf("linux", "xterm", "xterm-color", "xterm-256color", "vt100").map { Choice(it, it) }, s.emulatorType) {
                     vm.setEmulatorType(it as String)
                 }
@@ -428,7 +422,9 @@ fun SettingsScreen(
                     Choice(2, stringResource(R.string.settings_bell_notification)),
                 ), s.bellMode) { vm.setBellMode(it as Int) }
                 RowDivider()
-                SwitchRow(stringResource(R.string.settings_autocomplete), s.terminalAutocomplete, stringResource(R.string.settings_autocomplete_desc)) { vm.setAutocomplete(it) }
+                SwitchRow(stringResource(R.string.settings_keep_screen_on), s.keepScreenOn, stringResource(R.string.settings_keep_screen_on_desc)) { vm.setKeepScreenOn(it) }
+                RowDivider()
+                SwitchRow(stringResource(R.string.settings_utf8), s.utf8, stringResource(R.string.settings_utf8_desc)) { vm.setUtf8(it) }
             }
 
             SettingsSection(stringResource(R.string.settings_section_keybar), Icons.Default.Keyboard) {

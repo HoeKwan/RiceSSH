@@ -273,8 +273,6 @@
     <string name="settings_keyboard_top">终端上方</string>
     <string name="settings_keyboard_bottom">终端下方</string>
     <string name="settings_disabled">禁用</string>
-    <string name="settings_autocomplete">自动补全</string>
-    <string name="settings_autocomplete_desc">根据历史输入提供自动补全建议</string>
     <string name="settings_keybar_config">配置按键栏</string>
     <string name="settings_keybar_config_desc">自定义按键栏上的按键与顺序</string>
     <string name="settings_haptic">触觉反馈</string>

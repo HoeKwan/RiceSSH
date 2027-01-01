@@ -273,8 +273,6 @@
     <string name="settings_keyboard_top">Above terminal</string>
     <string name="settings_keyboard_bottom">Below terminal</string>
     <string name="settings_disabled">Disabled</string>
-    <string name="settings_autocomplete">Autocomplete</string>
-    <string name="settings_autocomplete_desc">Suggest completions from input history</string>
     <string name="settings_keybar_config">Configure key bar</string>
     <string name="settings_keybar_config_desc">Customize keys and order on the key bar</string>
     <string name="settings_haptic">Haptic feedback</string>
